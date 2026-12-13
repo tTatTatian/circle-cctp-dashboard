@@ -11,7 +11,10 @@
   },
   "dependencies": {
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "@circle-fin/bridge-kit": "^1.16.0",
+    "@circle-fin/adapter-viem-v2": "^1.19.2",
+    "viem": "^2.57.5"
   },
   "devDependencies": {
     "vite": "^7.0.0",
