@@ -5,7 +5,7 @@ import {connectBrowserWallet,quoteTestnet} from './walletQuote';
 import {validateStablecoinAmount} from './bridgeKit';
 import {TransferJournal} from './journal';
 import {withRecoveryLock} from './recoveryLock';
-export async function executeTestnetUsdc(provider:EIP1193Provider,amount:string,expectedWallet:string){
+export async function executeTestnetUsdc(provider:EIP1193Provider,amount:string,expectedWallet:string,review:{fees:string;createdAt:number}){
  const units=validateStablecoinAmount(amount);
  if(units>1000000n)throw new Error('Initial testnet limit is 1 USDC');
  return withRecoveryLock(async()=>{
@@ -17,6 +17,10 @@ export async function executeTestnetUsdc(provider:EIP1193Provider,amount:string,
  const params={from:{adapter,chain:'Base_Sepolia' as const},to:{adapter,chain:'Ethereum_Sepolia' as const,recipientAddress:getAddress(address)},amount,token:'USDC' as const,config:{transferSpeed:'SLOW' as const}};
  const quote=await quoteTestnet(params);
  if(!quote.gasFees?.length||quote.gasFees.some(g=>g.fees==null)||!Array.isArray(quote.fees)||quote.fees.some(f=>f.amount==null))throw new Error('Incomplete fee estimate');
+ if(!Number.isSafeInteger(review.createdAt)||Date.now()<review.createdAt||Date.now()-review.createdAt>120000)throw new Error('Quote expired; review again');
+ if(JSON.stringify({protocolFees:quote.fees,networkGas:quote.gasFees},null,2)!==review.fees)throw new Error('Fees changed; review a fresh quote');
+ const accounts=await wrapped.request({method:'eth_accounts'});
+ if(!accounts[0]||getAddress(accounts[0])!==getAddress(expectedWallet)||Number(await wrapped.request({method:'eth_chainId'}))!==84532)throw new Error('Wallet or source network changed');
  const id=crypto.randomUUID();
  journal.create(id);journal.advance(id,'quoted');journal.advance(id,'authorized');journal.advance(id,'submitted');
  const kit=new BridgeKit();
