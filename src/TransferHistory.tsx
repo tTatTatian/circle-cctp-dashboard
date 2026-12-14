@@ -6,7 +6,7 @@ import type {EIP1193Provider} from 'viem';
 import {createPublicClient,http,fallback,parseAbi,type Hex} from 'viem';
 import {sepolia} from 'viem/chains';
 import {lookupTestnetAttestation} from './protocol/attestation';
-import {useEffect,useState} from 'react';
+import {useEffect,useState,useRef} from 'react';
 import {TransferJournal} from './protocol/journal';
 import type {TransferRecord} from './protocol/lifecycle';
 function LegacyCancellation({id}:{id:string}){
@@ -21,8 +21,9 @@ function RecoveryStatus({hash,id,destinationTx,refreshVersion}:{hash:string;id:s
  async function complete(){if(busy)return;setBusy(true);try{const provider=(window as Window & {ethereum?:EIP1193Provider}).ethereum;if(!provider)throw new Error('Open in wallet browser');await recoverTestnetMint(provider,id,setRecovery);}catch(e){setRecovery(e instanceof Error?e.message:'Recovery failed');}finally{setBusy(false);}}
  const [status,setStatus]=useState('Checking Circle attestation…');
  const [nonceStatus,setNonceStatus]=useState('Destination inspection pending');
- useEffect(()=>{let stopped=false;let timer:number;let controller:AbortController;
- async function check(){controller=new AbortController();const timeout=window.setTimeout(()=>controller.abort(),15000);
+ const refreshRequest=useRef<()=>void>(()=>{});
+ useEffect(()=>{let stopped=false;let timer:number;let controller:AbortController;let running=false;let queued=false;
+ async function check(){if(stopped)return;if(running){queued=true;return;}running=true;window.clearTimeout(timer);controller=new AbortController();const timeout=window.setTimeout(()=>controller.abort(),15000);
  try{const response=await lookupTestnetAttestation(6,hash,controller.signal) as {messages:{status?:string;attestation?:string;message?:string}[]};
  if(!stopped)setStatus(response.messages.length===0?'Awaiting Circle message':response.messages.length!==1?'Multiple messages; manual inspection required':response.messages[0].status==='complete'&&/^0x[0-9a-fA-F]+$/.test(response.messages[0].attestation??'')?'Attestation available — destination settlement not verified':'Circle status: '+(response.messages[0].status??'Unknown'));
  try{
@@ -35,11 +36,12 @@ function RecoveryStatus({hash,id,destinationTx,refreshVersion}:{hash:string;id:s
  const used=await client.readContract({address:transmitter,abi:parseAbi(['function usedNonces(bytes32) view returns (uint256)']),functionName:'usedNonces',args:[nonce]});
  if(used===1n){if(!stopped)setNonceStatus(old=>old.startsWith('Mint verified')?old:'Destination mint detected — verifying receipt');const result=await reconcileTestnetMint(id);if(!stopped)setNonceStatus(result);}else if(!stopped)setNonceStatus(used===1n?'Destination nonce consumed — receipt verification required':used===0n?'Destination nonce unused — mint recovery required':'Unexpected nonce state');
  }else if(!stopped){setNonceStatus('Checking source finality…');const source=createPublicClient({chain:baseSepolia,transport:http('https://base-sepolia-rpc.publicnode.com',{timeout:8000,retryCount:0})});const receipt=await source.getTransactionReceipt({hash:hash as Hex});const finalized=await source.getBlock({blockTag:'finalized'});if(!stopped)setNonceStatus(receipt.status!=='success'?'Source transaction reverted — inspection required':finalized.number>=receipt.blockNumber?'Source finalized — awaiting Circle attestation':'Source finality: '+finalized.number+' / required '+receipt.blockNumber);}
- }catch(e){if(!stopped)setNonceStatus('Destination inspection failed: '+(e instanceof Error?e.message.split('\n')[0]:String(e)));}
+ }catch(e){if(!stopped){const message=e instanceof Error?e.message.split('\n')[0]:String(e);if(message==='Another tab is handling a transfer')setNonceStatus(old=>old.includes('waiting for finality')?old:'Transfer inspection busy — automatically retrying');else setNonceStatus('Destination inspection failed: '+message);}}
  }catch(e){if(!stopped){setStatus('Circle lookup failed: '+(e instanceof Error?e.message.split('\n')[0]:String(e)));setNonceStatus('Awaiting fresh Circle response');}}
- finally{window.clearTimeout(timeout);if(!stopped)timer=window.setTimeout(check,5000);}}
- void check();return()=>{stopped=true;window.clearTimeout(timer);controller?.abort();};
- },[hash,refreshVersion]);
+ finally{window.clearTimeout(timeout);running=false;if(!stopped){const delay=queued?0:5000;queued=false;timer=window.setTimeout(check,delay);}}}
+ refreshRequest.current=()=>{void check();};void check();return()=>{stopped=true;refreshRequest.current=()=>{};window.clearTimeout(timer);controller?.abort();};
+ },[hash,id]);
+ useEffect(()=>{if(refreshVersion>0)refreshRequest.current();},[refreshVersion]);
  return <div><p role="status">{status}</p><p>{nonceStatus}</p>{nonceStatus.startsWith('Destination nonce unused')&&!destinationTx&&<button disabled={busy} onClick={complete}>{busy?'Completing transfer…':'Complete transfer — mint only'}</button>}<p role="status" style={{overflowWrap:'anywhere'}}>{recovery}</p><a target="_blank" rel="noreferrer" href={'https://iris-api-sandbox.circle.com/v2/messages/6?transactionHash='+hash}>View Circle attestation</a><p>Destination mint and settlement require independent verification. No new burn will be submitted.</p></div>;
 }
 export function TransferHistory(){
