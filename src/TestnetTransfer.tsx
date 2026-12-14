@@ -22,7 +22,7 @@ export function TestnetTransfer(){
  setStatus('Requesting Circle SDK estimate…');
  const quote=await quoteTestnet({from:{adapter,chain:'Base_Sepolia'},to:{adapter,chain:'Ethereum_Sepolia',recipientAddress:address},amount,token:'USDC',config:{transferSpeed:'SLOW'}});
  if(!quote.gasFees?.length||quote.gasFees.some(g=>g.fees==null)||!Array.isArray(quote.fees)||quote.fees.some(f=>f.amount==null))throw new Error('Incomplete fee estimate');
- setStatus('Formatting fee estimate…');
+ setStatus('');
  setReview({wallet:address,amount,createdAt:Date.now(),fees:JSON.stringify({protocolFees:quote.fees,networkGas:quote.gasFees},(_key,value)=>typeof value==='bigint'?value.toString():value,2)});
  }catch(e){setError(e instanceof Error?e.message:'Quote failed');}finally{setBusy(false);}
  }
@@ -38,5 +38,5 @@ export function TestnetTransfer(){
  }catch(e){setError(e instanceof Error?e.message:'Transfer interrupted');setStatus('Inspect transfer history before attempting another transfer.');}
  finally{active.current=false;setBusy(false);}
  }
- return <section><h2>USDC testnet transfer review</h2><small>Revision B3</small><p>Base Sepolia → Ethereum Sepolia · Standard · Maximum 1 testnet USDC</p><label>Amount<input inputMode="decimal" value={amount} disabled={busy} onChange={e=>{setAmount(e.target.value);setReview(null);setError('');}}/></label><button disabled={busy} onClick={prepare}>Connect wallet and review quote</button>{error&&<p role="alert">{error}</p>}{review&&<><p style={{overflowWrap:'anywhere'}}>Sender and recipient: {review.wallet}</p><p>Amount: {review.amount} testnet USDC</p><p>Application fee: 0%</p><FeeSummary raw={review.fees}/><button disabled={busy} onClick={submit}>Bridge testnet USDC</button></>}<p role="status">{status}</p><p>Review alone does not submit a transaction. Bridge testnet USDC requests wallet approval. Testnet only.</p></section>;
+ return <section><h2>USDC testnet transfer review</h2><small>Revision B4</small><p>Base Sepolia → Ethereum Sepolia · Standard · Maximum 1 testnet USDC</p><label>Amount<input inputMode="decimal" value={amount} disabled={busy} onChange={e=>{setAmount(e.target.value);setReview(null);setError('');}}/></label><button disabled={busy} onClick={prepare}>Connect wallet and review quote</button>{error&&<p role="alert">{error}</p>}{review&&<div className="quote-card"><div className="quote-caption">Testnet transfer quote</div><div className="quote-amount">{review.amount} USDC</div><div className="quote-route"><span>Base Sepolia</span><span aria-hidden="true">→</span><span>Ethereum Sepolia</span></div><FeeSummary raw={review.fees}/><button className="quote-bridge" disabled={busy} onClick={submit}>Bridge testnet USDC</button><details className="quote-wallet"><summary>Sender and recipient</summary><p>{review.wallet}</p></details><small>Estimates may change before execution.</small></div>}<p role="status">{status}</p><p>Review alone does not submit a transaction. Bridge testnet USDC requests wallet approval. Testnet only.</p></section>;
 }
