@@ -19,7 +19,7 @@ export function TestnetTransfer(){
  const {address,adapter}=await connectBrowserWallet(provider);
  const quote=await quoteTestnet({from:{adapter,chain:'Base_Sepolia'},to:{adapter,chain:'Ethereum_Sepolia',recipientAddress:address},amount,token:'USDC',config:{transferSpeed:'SLOW'}});
  if(!quote.gasFees?.length||quote.gasFees.some(g=>g.fees==null)||!Array.isArray(quote.fees)||quote.fees.some(f=>f.amount==null))throw new Error('Incomplete fee estimate');
- setReview({wallet:address,amount,createdAt:Date.now(),fees:JSON.stringify({protocolFees:quote.fees,networkGas:quote.gasFees},null,2)});
+ setReview({wallet:address,amount,createdAt:Date.now(),fees:JSON.stringify({protocolFees:quote.fees,networkGas:quote.gasFees},(_key,value)=>typeof value==='bigint'?value.toString():value,2)});
  }catch(e){setError(e instanceof Error?e.message:'Quote failed');}finally{setBusy(false);}
  }
  async function submit(){
