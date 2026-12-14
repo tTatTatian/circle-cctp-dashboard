@@ -18,7 +18,7 @@ export async function executeTestnetUsdc(provider:EIP1193Provider,amount:string,
  const quote=await quoteTestnet(params);
  if(!quote.gasFees?.length||quote.gasFees.some(g=>g.fees==null)||!Array.isArray(quote.fees)||quote.fees.some(f=>f.amount==null))throw new Error('Incomplete fee estimate');
  if(!Number.isSafeInteger(review.createdAt)||Date.now()<review.createdAt||Date.now()-review.createdAt>120000)throw new Error('Quote expired; review again');
- if(JSON.stringify({protocolFees:quote.fees,networkGas:quote.gasFees},null,2)!==review.fees)throw new Error('Fees changed; review a fresh quote');
+ if(JSON.stringify({protocolFees:quote.fees,networkGas:quote.gasFees},(_key,value)=>typeof value==='bigint'?value.toString():value,2)!==review.fees)throw new Error('Fees changed; review a fresh quote');
  const accounts=await wrapped.request({method:'eth_accounts'});
  if(!accounts[0]||getAddress(accounts[0])!==getAddress(expectedWallet)||Number(await wrapped.request({method:'eth_chainId'}))!==84532)throw new Error('Wallet or source network changed');
  const id=crypto.randomUUID();
@@ -28,7 +28,7 @@ export async function executeTestnetUsdc(provider:EIP1193Provider,amount:string,
  kit.on('mint',p=>{if(p.values.txHash)journal.recordHash(id,'destinationTx',p.values.txHash);});
  try{
  const result=await kit.bridge(params);
- window.localStorage.setItem('circle-testnet-result:'+id,JSON.stringify(result));
+ window.localStorage.setItem('circle-testnet-result:'+id,JSON.stringify(result,(_key,value)=>typeof value==='bigint'?value.toString():value));
  journal.advance(id,'recovery-required');
  return {id,result};
  }catch(error){journal.advance(id,'recovery-required');throw error;}
