@@ -5,16 +5,26 @@ import {connectBrowserWallet,quoteTestnet} from './walletQuote';
 import {validateStablecoinAmount} from './bridgeKit';
 import {TransferJournal} from './journal';
 import {withRecoveryLock} from './recoveryLock';
-export async function executeTestnetUsdc(provider:EIP1193Provider,amount:string,expectedWallet:string,review:{fees:string;createdAt:number}){
+export async function executeTestnetUsdc(provider:EIP1193Provider,amount:string,expectedWallet:string,review:{fees:string;createdAt:number},onProgress:(message:string,hash?:string,chain?:number)=>void=()=>{}){
  const units=validateStablecoinAmount(amount);
  if(units>1000000n)throw new Error('Initial testnet limit is 1 USDC');
  return withRecoveryLock(async()=>{
  const journal=new TransferJournal(window.localStorage);
  if(journal.outstanding().length)throw new Error('Inspect outstanding transfer before starting another');
- const wrapped=await switchToBaseSepolia(provider);
+ onProgress('Checking wallet and source network…');
+ const observed=new Proxy(provider,{get(target,prop){if(prop==='request')return async(args:{method:string;params?:unknown})=>{
+ const send=target.request.bind(target) as (args:{method:string;params?:unknown})=>Promise<unknown>;
+ const chain=args.method==='eth_sendTransaction'?Number(await send({method:'eth_chainId'})):0;
+ if(args.method==='eth_sendTransaction')onProgress('Awaiting wallet transaction approval…');
+ const result=await send(args);
+ if(chain&&typeof result==='string'&&/^0x[0-9a-fA-F]{64}$/.test(result))onProgress('Transaction broadcast',result,chain);
+ return result;
+ };const value=Reflect.get(target,prop,target);return typeof value==='function'?value.bind(target):value;}});
+ const wrapped=await switchToBaseSepolia(observed);
  const {address,adapter}=await connectBrowserWallet(wrapped);
  if(getAddress(address)!==getAddress(expectedWallet))throw new Error('Wallet changed');
  const params={from:{adapter,chain:'Base_Sepolia' as const},to:{adapter,chain:'Ethereum_Sepolia' as const,recipientAddress:getAddress(address)},amount,token:'USDC' as const,config:{transferSpeed:'SLOW' as const}};
+ onProgress('Rechecking fees…');
  const quote=await quoteTestnet(params);
  if(!quote.gasFees?.length||quote.gasFees.some(g=>g.fees==null)||!Array.isArray(quote.fees)||quote.fees.some(f=>f.amount==null))throw new Error('Incomplete fee estimate');
  if(!Number.isSafeInteger(review.createdAt)||Date.now()<review.createdAt||Date.now()-review.createdAt>120000)throw new Error('Quote expired; review again');
@@ -23,9 +33,12 @@ export async function executeTestnetUsdc(provider:EIP1193Provider,amount:string,
  if(!accounts[0]||getAddress(accounts[0])!==getAddress(expectedWallet)||Number(await wrapped.request({method:'eth_chainId'}))!==84532)throw new Error('Wallet or source network changed');
  const id=crypto.randomUUID();
  journal.create(id);journal.advance(id,'quoted');journal.advance(id,'authorized');journal.advance(id,'submitted');
+ onProgress('Transfer recorded; awaiting wallet approval…');
  const kit=new BridgeKit();
- kit.on('burn',p=>{if(p.values.txHash)journal.recordHash(id,'sourceTx',p.values.txHash);});
- kit.on('mint',p=>{if(p.values.txHash)journal.recordHash(id,'destinationTx',p.values.txHash);});
+ kit.on('approve',()=>onProgress('Approval step reported by SDK'));
+ kit.on('fetchAttestation',()=>onProgress('Attestation step reported by SDK'));
+ kit.on('burn',p=>{if(p.values.txHash){journal.recordHash(id,'sourceTx',p.values.txHash);onProgress('Burn reported; awaiting attestation or mint',p.values.txHash,84532);}});
+ kit.on('mint',p=>{if(p.values.txHash){journal.recordHash(id,'destinationTx',p.values.txHash);onProgress('Mint reported; settlement verification pending',p.values.txHash,11155111);}});
  try{
  const result=await kit.bridge(params);
  window.localStorage.setItem('circle-testnet-result:'+id,JSON.stringify(result,(_key,value)=>typeof value==='bigint'?value.toString():value));
