@@ -1,7 +1,7 @@
 import {transition,type TransferRecord,type TransferState} from './lifecycle';
 export interface JournalStorage {getItem(key:string):string|null;setItem(key:string,value:string):void}
 const key='circle-cctp-journal-v1';
-const states=new Set(['draft','quoted','authorized','submitted','recovery-required','settled']);
+const states=new Set(['draft','quoted','authorized','submitted','recovery-required','settled','cancelled']);
 export class TransferJournal {
  constructor(private storage:JournalStorage){}
  list():TransferRecord[]{
