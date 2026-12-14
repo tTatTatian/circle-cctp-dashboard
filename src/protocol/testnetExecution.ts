@@ -12,11 +12,15 @@ export async function executeTestnetUsdc(provider:EIP1193Provider,amount:string,
  const journal=new TransferJournal(window.localStorage);
  if(journal.outstanding().length)throw new Error('Inspect outstanding transfer before starting another');
  onProgress('Checking wallet and source network…');
+ let uncertain=false;let broadcast=false;let rejected=false;
  const observed=new Proxy(provider,{get(target,prop){if(prop==='request')return async(args:{method:string;params?:unknown})=>{
  const send=target.request.bind(target) as (args:{method:string;params?:unknown})=>Promise<unknown>;
  const chain=args.method==='eth_sendTransaction'?Number(await send({method:'eth_chainId'})):0;
  if(args.method==='eth_sendTransaction')onProgress('Awaiting wallet transaction approval…');
- const result=await send(args);
+ let result:unknown;
+ if(chain)uncertain=true;
+ try{result=await send(args);}catch(e){if(chain&&(e as {code?:number})?.code===4001){uncertain=false;rejected=true;}throw e;}
+ if(chain){broadcast=true;uncertain=false;}
  if(chain&&typeof result==='string'&&/^0x[0-9a-fA-F]{64}$/.test(result))onProgress('Transaction broadcast',result,chain);
  return result;
  };const value=Reflect.get(target,prop,target);return typeof value==='function'?value.bind(target):value;}});
@@ -42,9 +46,9 @@ export async function executeTestnetUsdc(provider:EIP1193Provider,amount:string,
  try{
  const result=await kit.bridge(params);
  window.localStorage.setItem('circle-testnet-result:'+id,JSON.stringify(result,(_key,value)=>typeof value==='bigint'?value.toString():value));
- journal.advance(id,'recovery-required');
+ journal.advance(id,rejected&&!broadcast&&!uncertain?'cancelled':'recovery-required');
  return {id,result};
- }catch(error){journal.advance(id,'recovery-required');throw error;}
+ }catch(error){journal.advance(id,rejected&&!broadcast&&!uncertain?'cancelled':'recovery-required');throw error;}
  });
 }
 // Not wired to UI. Requires displayed quote and explicit user confirmation before invocation.
