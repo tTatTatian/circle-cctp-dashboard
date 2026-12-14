@@ -7,7 +7,7 @@ import {TransferJournal} from './journal';
 import {withRecoveryLock} from './recoveryLock';
 export async function executeTestnetUsdc(provider:EIP1193Provider,amount:string,expectedWallet:string,review:{fees:string;createdAt:number},onProgress:(message:string,hash?:string,chain?:number)=>void=()=>{}){
  const units=validateStablecoinAmount(amount);
- if(units>1000000n)throw new Error('Initial testnet limit is 1 USDC');
+ if(units<=0n)throw new Error('Amount must be positive');
  return withRecoveryLock(async()=>{
  const journal=new TransferJournal(window.localStorage);
  if(journal.outstanding().length)throw new Error('Inspect outstanding transfer before starting another');
