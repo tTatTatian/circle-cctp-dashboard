@@ -26,8 +26,8 @@ export async function executeCctpx(provider:EIP1193Provider,route:ExecutionRoute
  const id=crypto.randomUUID();
  window.localStorage.setItem('circle-mainnet-intent:'+id,serialize({route,review}));
  journal.create(id);journal.advance(id,'quoted');journal.advance(id,'authorized');journal.advance(id,'submitted');
- kit.on('transfer',p=>{window.localStorage.setItem('circle-cctpx-transfer:'+id,serialize(p.values));if(p.values.txHash)journal.recordHash(id,'sourceTx',p.values.txHash);});
- kit.on('forward',p=>{window.localStorage.setItem('circle-cctpx-forward:'+id,serialize(p.values));if(p.values.txHash)journal.recordHash(id,'destinationTx',p.values.txHash);});
+ kit.on('transfer',p=>{window.localStorage.setItem('circle-cctpx-transfer:'+id,serialize(p.values));if(p.values.transactionHash)journal.recordHash(id,'sourceTx',p.values.transactionHash);});
+ kit.on('forward',p=>{window.localStorage.setItem('circle-cctpx-forward:'+id,serialize(p.values));if(p.values.transactionHash)journal.recordHash(id,'destinationTx',p.values.transactionHash);});
  try{
  const result=await kit.bridge({...params,quote:estimate.quote});
  window.localStorage.setItem('circle-mainnet-result:'+id,serialize(result));
