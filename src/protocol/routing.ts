@@ -9,7 +9,7 @@ export type Route = { protocol: Protocol | null; executionEnabled: false; reason
 export function selectRoute(asset: Asset, source: number, destination: number): Route {
  const result = (protocol: Protocol | null, reason: string, supportsFast=false, supportsForwarding=false): Route => ({protocol,reason,fast:supportsFast,forwarding:supportsForwarding,executionEnabled:false});
  if(source===destination) return result(null,'Source and destination must differ');
- if(asset==='EURC') return ((source===0&&destination===6)||(source===6&&destination===0)) ? result('CCTPX','EURC contract and route verification pending') : result(null,'EURC route outside project scope');
+ if(asset==='EURC') return [0,1,2,3,6,7,26].includes(source)&&[0,1,2,3,6,7,26].includes(destination) ? result('CCTPX','Candidate only: live token registry and speed-specific SDK quote required') : result(null,'Outside CCTPx EVM candidate networks');
  if(asset!=='USDC') return result(null,'Unsupported asset');
  if(destination===4) return result(null,'V1 source burns deprecated outside Noble; no verified inbound route');
  if(source===4) return domains.has(destination) ? result('CCTP_V1','Noble outbound destination and legacy mint availability require verification') : result(null,'Unsupported destination');
