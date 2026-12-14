@@ -1,6 +1,6 @@
 export type TransferState='draft'|'quoted'|'authorized'|'submitted'|'recovery-required'|'settled'|'cancelled';
 export type TransferRecord={id:string;state:TransferState;sourceTx?:string;destinationTx?:string};
-const allowed:Record<TransferState,readonly TransferState[]>={draft:['quoted'],quoted:['authorized'],authorized:['submitted'],submitted:['recovery-required','settled','cancelled'],'recovery-required':['settled'],settled:[],cancelled:[]};
+const allowed:Record<TransferState,readonly TransferState[]>={draft:['quoted'],quoted:['authorized'],authorized:['submitted'],submitted:['recovery-required','settled','cancelled'],'recovery-required':['settled','cancelled'],settled:[],cancelled:[]};
 export function transition(record:TransferRecord,next:TransferState):TransferRecord {
  if(!allowed[record.state].includes(next)) throw new Error('Invalid transfer transition');
  if(next==='cancelled'&&(record.sourceTx||record.destinationTx))throw new Error('Cannot cancel broadcast transfer');
