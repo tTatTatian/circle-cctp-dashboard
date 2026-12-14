@@ -57,8 +57,8 @@ export async function reconcileTestnetMint(id:string){
  const transfers=minted.logs.filter(l=>l.address.toLowerCase()===destinationToken.toLowerCase()).filter(l=>{try{const a=decodeEventLog({abi:transferAbi,eventName:'Transfer',data:l.data,topics:l.topics}).args;return a.from==='0x0000000000000000000000000000000000000000'&&getAddress(a.to)===account&&a.value===amount-evidence.feeExecuted;}catch{return false;}});
  if(matching.length!==1||transfers.length!==1)throw new Error('Destination receipt binding failed: MessageReceived='+matching.length+', USDC mint='+transfers.length);
  if(!record.destinationTx)journal.recordHash(id,'destinationTx',hash);
- if(finalized.number<minted.blockNumber)return 'Mint verified — confirming settlement (finalized block '+finalized.number+' / required '+minted.blockNumber+')';
  if((await dest.getBlock({blockNumber:minted.blockNumber})).hash!==minted.blockHash)throw new Error('Destination receipt not canonical');
+ if(finalized.number<minted.blockNumber)return 'Completed — destination mint verified; finality pending (finalized block '+finalized.number+' / required '+minted.blockNumber+')';
  journal.advance(id,'settled');return 'Settled — new transfers unlocked';
  });
 }
