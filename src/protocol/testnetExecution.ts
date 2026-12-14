@@ -5,7 +5,7 @@ import {connectBrowserWallet,quoteTestnet} from './walletQuote';
 import {validateStablecoinAmount} from './bridgeKit';
 import {TransferJournal} from './journal';
 import {withRecoveryLock} from './recoveryLock';
-export async function executeTestnetUsdc(provider:EIP1193Provider,amount:string,expectedWallet:string,review:{fees:string;createdAt:number},onProgress:(message:string,hash?:string,chain?:number)=>void=()=>{}){
+export async function executeTestnetUsdc(provider:EIP1193Provider,amount:string,expectedWallet:string,review:{fees:string;createdAt:number;speed:'FAST'|'SLOW'},onProgress:(message:string,hash?:string,chain?:number)=>void=()=>{}){
  const units=validateStablecoinAmount(amount);
  if(units<=0n)throw new Error('Amount must be positive');
  return withRecoveryLock(async()=>{
@@ -31,7 +31,7 @@ export async function executeTestnetUsdc(provider:EIP1193Provider,amount:string,
  const wrapped=await switchToBaseSepolia(observed);
  const {address,adapter}=await connectBrowserWallet(wrapped);
  if(getAddress(address)!==getAddress(expectedWallet))throw new Error('Wallet changed');
- const params={from:{adapter,chain:'Base_Sepolia' as const},to:{adapter,chain:'Ethereum_Sepolia' as const,recipientAddress:getAddress(address)},amount,token:'USDC' as const,config:{transferSpeed:'SLOW' as const}};
+ const params={from:{adapter,chain:'Base_Sepolia' as const},to:{adapter,chain:'Ethereum_Sepolia' as const,recipientAddress:getAddress(address)},amount,token:'USDC' as const,config:{transferSpeed:review.speed}};
  onProgress('Rechecking fees…');
  const quote=await quoteTestnet(params);
  if(!quote.gasFees?.length||quote.gasFees.some(g=>g.fees==null)||!Array.isArray(quote.fees)||quote.fees.some(f=>f.amount==null))throw new Error('Incomplete fee estimate');
