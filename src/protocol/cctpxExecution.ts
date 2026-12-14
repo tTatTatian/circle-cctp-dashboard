@@ -7,7 +7,7 @@ import {TransferJournal} from './journal';
 import {withRecoveryLock} from './recoveryLock';
 const serialize=(v:unknown)=>JSON.stringify(v,(_k,x)=>typeof x==='bigint'?x.toString():x);
 export async function executeCctpx(provider:EIP1193Provider,route:ExecutionRoute,review:{wallet:string;recipient:string;amount:string;fees:string;createdAt:number}){
- if(route.protocol!=='CCTPX'||!(/^(EURC|wETH|cirBTC|0x[0-9a-fA-F]{64})$/.test(route.asset))||!resolveExecutionCapability(route,verifiedMainnetCapabilities))throw new Error('Unverified CCTPx route');
+ if(route.protocol!=='CCTPX'||route.asset!=='EURC'||!resolveExecutionCapability(route,verifiedMainnetCapabilities))throw new Error('Unverified CCTPx route');
  if(!/^\d+(\.\d+)?$/.test(review.amount)||!/[1-9]/.test(review.amount))throw new Error('Invalid amount');
  return withRecoveryLock(async()=>{
  const journal=new TransferJournal(window.localStorage,'mainnet');
@@ -19,7 +19,7 @@ export async function executeCctpx(provider:EIP1193Provider,route:ExecutionRoute
  const params:BridgeParams={from:{adapter,chain:from as BridgeParams['from']['chain']},to:{adapter,chain:to as BridgeParams['to']['chain'],recipientAddress:getAddress(review.recipient)},token:route.asset as BridgeParams['token'],amount:review.amount,config:{transferSpeed:route.speed}};
  const kit=new BridgeKit();
  const estimate=await kit.estimate(params);
- if(!estimate.quote||!estimate.gasFees?.length||estimate.gasFees.some(g=>g.fees==null)||!Array.isArray(estimate.fees)||estimate.fees.some(f=>f.amount==null))throw new Error('Incomplete quote');
+ if(!estimate.quote||!Array.isArray(estimate.gasFees)||estimate.gasFees.some(g=>g.fees==null)||!Array.isArray(estimate.fees)||estimate.fees.some(f=>f.amount==null))throw new Error('Incomplete quote');
  if(!Number.isSafeInteger(review.createdAt)||Date.now()<review.createdAt||Date.now()-review.createdAt>120000||serialize({protocolFees:estimate.fees,networkGas:estimate.gasFees})!==review.fees)throw new Error('Review fresh quote');
  const accounts=await provider.request({method:'eth_accounts'});
  if(!accounts[0]||getAddress(accounts[0])!==getAddress(review.wallet))throw new Error('Wallet changed');
