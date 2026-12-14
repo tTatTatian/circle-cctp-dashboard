@@ -23,3 +23,10 @@ export async function quoteSolanaDevnet(provider:CreateAdapterFromProviderParams
  return new BridgeKit().estimate({from:{adapter,chain:'Solana_Devnet'},to:{chain:'Base_Sepolia',recipientAddress,useForwarder:true},amount,token:'USDC',config:{transferSpeed:'SLOW'}});
 }
 // Quote only. No signing or broadcast.
+
+export async function quoteSolanaMainnet(provider:CreateAdapterFromProviderParams['provider'],recipientAddress:string,amount:string,speed:'FAST'|'SLOW'){
+ validateStablecoinAmount(amount);
+ if(!isAddress(recipientAddress))throw new Error('Invalid EVM recipient');
+ const adapter=createSolanaKitAdapterFromProvider({provider});
+ return new BridgeKit().estimate({from:{adapter,chain:'Solana'},to:{chain:'Base',recipientAddress,useForwarder:true},amount,token:'USDC',config:{transferSpeed:speed}});
+}
