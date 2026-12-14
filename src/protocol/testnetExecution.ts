@@ -12,15 +12,19 @@ export async function executeTestnetUsdc(provider:EIP1193Provider,amount:string,
  const journal=new TransferJournal(window.localStorage);
  if(journal.outstanding().length)throw new Error('Inspect outstanding transfer before starting another');
  onProgress('Checking wallet and source network…');
+ let approvalSent=false;
  let uncertain=false;let broadcast=false;let rejected=false;
  const observed=new Proxy(provider,{get(target,prop){if(prop==='request')return async(args:{method:string;params?:unknown})=>{
  const send=target.request.bind(target) as (args:{method:string;params?:unknown})=>Promise<unknown>;
  const chain=args.method==='eth_sendTransaction'?Number(await send({method:'eth_chainId'})):0;
+ const tx=(args.params as [{data?:string;to?:string}]|undefined)?.[0];
+ const isApproval=chain===84532&&tx?.to?.toLowerCase()==='0x036cbd53842c5426634e7929541ec2318f3dcf7e'&&['0x095ea7b3','0x39509351'].includes(tx?.data?.slice(0,10)??'');
+ if(chain&&approvalSent&&!isApproval){onProgress('Approval submitted — preparing next wallet confirmation…');await new Promise(resolve=>setTimeout(resolve,2000));approvalSent=false;}
  if(args.method==='eth_sendTransaction')onProgress('Awaiting wallet transaction approval…');
  let result:unknown;
  if(chain)uncertain=true;
  try{result=await send(args);}catch(e){if(chain&&(e as {code?:number})?.code===4001){uncertain=false;rejected=true;}throw e;}
- if(chain){broadcast=true;uncertain=false;}
+ if(chain){broadcast=true;uncertain=false;if(isApproval)approvalSent=true;}
  if(chain&&typeof result==='string'&&/^0x[0-9a-fA-F]{64}$/.test(result))onProgress('Transaction broadcast',result,chain);
  return result;
  };const value=Reflect.get(target,prop,target);return typeof value==='function'?value.bind(target):value;}});
