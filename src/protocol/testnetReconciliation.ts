@@ -28,7 +28,7 @@ export async function reconcileTestnetMint(id:string){
  const {status,message,attestation}=data.messages[0];
  if(status!=='complete'||!/^0x(?:[0-9a-fA-F]{2})+$/.test(attestation))throw new Error('Attestation unavailable');
  const amount=BigInt('0x'+message.slice(434,498));
- if(amount<=0n||amount>1000000n)throw new Error('Invalid testnet amount');
+ if(amount<=0n)throw new Error('Invalid testnet amount');
  const evidence=validateV2Message(message,{sourceDomain:6,destinationDomain:0,recipient:account,amount,burnToken:sourceToken});
  const matches=receipt.logs.filter(l=>l.address.toLowerCase()===transmitter.toLowerCase()).filter(l=>{try{const sent=decodeEventLog({abi,eventName:'MessageSent',data:l.data,topics:l.topics}).args.message.toLowerCase();const m=message.toLowerCase();return sent.length===m.length&&sent.slice(0,26)===m.slice(0,26)&&sent.slice(90,290)===m.slice(90,290)&&sent.slice(298,626)===m.slice(298,626)&&sent.slice(754)===m.slice(754);}catch{return false;}});
  // Circle can populate execution fields after the burn; fail closed if exact binding is unavailable.
