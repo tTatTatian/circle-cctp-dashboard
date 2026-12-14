@@ -1,10 +1,10 @@
-export type TransferState='draft'|'quoted'|'authorized'|'submitted'|'recovery-required'|'settled'|'cancelled';
+export type TransferState='draft'|'quoted'|'authorized'|'submitted'|'recovery-required'|'delivered'|'settled'|'cancelled';
 export type TransferRecord={id:string;state:TransferState;sourceTx?:string;destinationTx?:string};
-const allowed:Record<TransferState,readonly TransferState[]>={draft:['quoted'],quoted:['authorized'],authorized:['submitted'],submitted:['recovery-required','settled','cancelled'],'recovery-required':['settled','cancelled'],settled:[],cancelled:[]};
+const allowed:Record<TransferState,readonly TransferState[]>={draft:['quoted'],quoted:['authorized'],authorized:['submitted'],submitted:['recovery-required','delivered','settled','cancelled'],'recovery-required':['delivered','settled','cancelled'],delivered:['settled','recovery-required'],settled:[],cancelled:[]};
 export function transition(record:TransferRecord,next:TransferState):TransferRecord {
  if(!allowed[record.state].includes(next)) throw new Error('Invalid transfer transition');
  if(next==='cancelled'&&(record.sourceTx||record.destinationTx))throw new Error('Cannot cancel broadcast transfer');
- if(next==='settled'&&!record.destinationTx) throw new Error('Destination transaction evidence required');
+ if((next==='settled'||next==='delivered')&&(!record.destinationTx||next==='delivered'&&!record.sourceTx)) throw new Error('Destination transaction evidence required');
  return {...record,state:next};
 }
 export function assertNewSubmission(record:TransferRecord){
