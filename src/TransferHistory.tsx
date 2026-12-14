@@ -25,7 +25,7 @@ function RecoveryStatus({hash,id,destinationTx}:{hash:string;id:string;destinati
  const transmitter='0xE737e5cEBEEBa77EFE34D4aa090756590b1CE275';
  if(await client.getChainId()!==11155111||!(await client.getCode({address:transmitter})))throw new Error('Destination RPC unavailable');
  const used=await client.readContract({address:transmitter,abi:parseAbi(['function usedNonces(bytes32) view returns (uint256)']),functionName:'usedNonces',args:[nonce]});
- if(used===1n){if(!stopped)setNonceStatus('Destination mint detected — verifying receipt');const result=await reconcileTestnetMint(id);if(!stopped)setNonceStatus(result);}else if(!stopped)setNonceStatus(used===1n?'Destination nonce consumed — receipt verification required':used===0n?'Destination nonce unused — mint recovery required':'Unexpected nonce state');
+ if(used===1n){if(!stopped)setNonceStatus(old=>old.startsWith('Mint verified')?old:'Destination mint detected — verifying receipt');const result=await reconcileTestnetMint(id);if(!stopped)setNonceStatus(result);}else if(!stopped)setNonceStatus(used===1n?'Destination nonce consumed — receipt verification required':used===0n?'Destination nonce unused — mint recovery required':'Unexpected nonce state');
  }else if(!stopped)setNonceStatus('Waiting for a complete Base to Ethereum message');
  }catch(e){if(!stopped)setNonceStatus('Destination inspection failed: '+(e instanceof Error?e.message.split('\n')[0]:String(e)));}
  }catch(e){if(!stopped){setStatus('Circle lookup failed: '+(e instanceof Error?e.message.split('\n')[0]:String(e)));setNonceStatus('Awaiting fresh Circle response');}}
