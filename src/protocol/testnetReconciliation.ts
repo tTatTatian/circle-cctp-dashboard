@@ -9,7 +9,7 @@ const sourceToken='0x036CbD53842c5426634e7929541eC2318f3dCF7e';
 const destinationToken='0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238';
 const abi=parseAbi(['function usedNonces(bytes32) view returns (uint256)','function receiveMessage(bytes message, bytes attestation) returns (bool)','event MessageSent(bytes message)']);
 const transferAbi=parseAbi(['event Transfer(address indexed from,address indexed to,uint256 value)']);
-const received=parseAbi(['event MessageReceived(address indexed caller,uint32 sourceDomain,bytes32 indexed nonce,bytes32 sender,uint32 finalityThresholdExecuted,bytes messageBody)'])[0];
+const received=parseAbi(['event MessageReceived(address indexed caller,uint32 sourceDomain,bytes32 indexed nonce,bytes32 sender,uint32 indexed finalityThresholdExecuted,bytes messageBody)'])[0];
 export async function reconcileTestnetMint(id:string){
  return withRecoveryLock(async()=>{
  const journal=new TransferJournal(window.localStorage);
@@ -53,9 +53,9 @@ export async function reconcileTestnetMint(id:string){
  if(!hash)return 'Destination nonce consumed — locating receipt';
  const minted=await dest.getTransactionReceipt({hash});
  if(minted.status!=='success')throw new Error('Destination receipt failed');
- const matching=minted.logs.filter(l=>l.address.toLowerCase()===transmitter.toLowerCase()).filter(l=>{try{const a=decodeEventLog({abi:[received],data:l.data,topics:l.topics}).args;return a.nonce.toLowerCase()===nonce.toLowerCase()&&a.sourceDomain===6&&a.sender.toLowerCase()===('0x'+message.slice(90,154)).toLowerCase()&&a.messageBody.toLowerCase()===('0x'+message.slice(298)).toLowerCase();}catch{return false;}});
+ const matching=minted.logs.filter(l=>l.address.toLowerCase()===transmitter.toLowerCase()).filter(l=>{try{const a=decodeEventLog({abi:[received],data:l.data,topics:l.topics}).args;return a.nonce.toLowerCase()===nonce.toLowerCase()&&a.sourceDomain===6&&a.finalityThresholdExecuted===Number(BigInt('0x'+message.slice(290,298)))&&a.sender.toLowerCase()===('0x'+message.slice(90,154)).toLowerCase()&&a.messageBody.toLowerCase()===('0x'+message.slice(298)).toLowerCase();}catch{return false;}});
  const transfers=minted.logs.filter(l=>l.address.toLowerCase()===destinationToken.toLowerCase()).filter(l=>{try{const a=decodeEventLog({abi:transferAbi,eventName:'Transfer',data:l.data,topics:l.topics}).args;return a.from==='0x0000000000000000000000000000000000000000'&&getAddress(a.to)===account&&a.value===amount-evidence.feeExecuted;}catch{return false;}});
- if(matching.length!==1||transfers.length!==1)throw new Error('Destination receipt binding failed');
+ if(matching.length!==1||transfers.length!==1)throw new Error('Destination receipt binding failed: MessageReceived='+matching.length+', USDC mint='+transfers.length);
  if(!record.destinationTx)journal.recordHash(id,'destinationTx',hash);
  if(finalized.number<minted.blockNumber)return 'Mint verified — confirming settlement';
  if((await dest.getBlock({blockNumber:minted.blockNumber})).hash!==minted.blockHash)throw new Error('Destination receipt not canonical');
