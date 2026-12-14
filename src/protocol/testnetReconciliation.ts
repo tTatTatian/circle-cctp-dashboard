@@ -20,7 +20,8 @@ export async function reconcileTestnetMint(id:string){
  const dest=createPublicClient({chain:sepolia,transport:fallback([http('https://ethereum-sepolia-rpc.publicnode.com'),http('https://sepolia.drpc.org')])});
  if(await source.getChainId()!==84532||await dest.getChainId()!==11155111)throw new Error('RPC chain mismatch');
  const receipt=await source.getTransactionReceipt({hash:record.sourceTx as Hex});
- if(receipt.status!=='success'||receipt.blockNumber>(await source.getBlock({blockTag:'finalized'})).number!)throw new Error('Source burn not finalized');
+ if(receipt.status!=='success')throw new Error('Source burn unsuccessful');
+ const sourceFinalized=receipt.blockNumber<=(await source.getBlock({blockTag:'finalized'})).number;
  if((await source.getBlock({blockNumber:receipt.blockNumber})).hash!==receipt.blockHash)throw new Error('Source receipt not canonical');
  const tx=await source.getTransaction({hash:record.sourceTx as Hex});
  const account=getAddress(tx.from);
@@ -59,7 +60,7 @@ export async function reconcileTestnetMint(id:string){
  if(matching.length!==1||transfers.length!==1)throw new Error('Destination receipt binding failed: MessageReceived='+matching.length+', USDC mint='+transfers.length);
  if(!record.destinationTx)journal.recordHash(id,'destinationTx',hash);
  if((await dest.getBlock({blockNumber:minted.blockNumber})).hash!==minted.blockHash)throw new Error('Destination receipt not canonical');
- if(deliveryStatus({receiptVerified:true,canonical:true,finalityVerified:finalized.number>=minted.blockNumber})==='Completed'){if(record.state!=='delivered')journal.advance(id,'delivered');return 'Completed — destination mint verified; finality pending (finalized block '+finalized.number+' / required '+minted.blockNumber+')';}
+ if(deliveryStatus({receiptVerified:true,canonical:true,finalityVerified:sourceFinalized&&finalized.number>=minted.blockNumber})==='Completed'){if(record.state!=='delivered')journal.advance(id,'delivered');return 'Completed — destination mint verified; finality pending (finalized block '+finalized.number+' / required '+minted.blockNumber+')';}
  journal.advance(id,'settled');return 'Settled — new transfers unlocked';
  });
 }
