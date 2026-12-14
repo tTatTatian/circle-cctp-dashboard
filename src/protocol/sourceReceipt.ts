@@ -1,11 +1,10 @@
 import {decodeEventLog,getAddress,parseAbi,type Address,type Hex,type PublicClient} from 'viem';
 const abi=parseAbi(['event MessageSent(bytes message)']);
-export async function inspectSourceMessage(client:PublicClient,input:{chainId:number;hash:Hex;transmitter:Address;attestedMessage:Hex}){
+export async function inspectCanonicalSourceMessage(client:PublicClient,input:{chainId:number;hash:Hex;transmitter:Address;attestedMessage:Hex}){
  if(await client.getChainId()!==input.chainId)throw new Error('RPC chain mismatch');
  const receipt=await client.getTransactionReceipt({hash:input.hash});
  if(receipt.status!=='success'||receipt.transactionHash.toLowerCase()!==input.hash.toLowerCase())throw new Error('Invalid source receipt');
  const finalized=await client.getBlock({blockTag:'finalized'});
- if(receipt.blockNumber>finalized.number)throw new Error('Source not finalized');
  if((await client.getBlock({blockNumber:receipt.blockNumber})).hash!==receipt.blockHash)throw new Error('Noncanonical source receipt');
  const attested=input.attestedMessage.toLowerCase();
  if(!/^0x(?:[0-9a-f]{2})+$/.test(attested)||attested.length<754)throw new Error('Invalid attested message');
@@ -19,6 +18,12 @@ export async function inspectSourceMessage(client:PublicClient,input:{chainId:nu
  }catch{return false;}
  });
  if(matches.length!==1)throw new Error('Unique source message not established');
- return {hash:receipt.transactionHash,blockNumber:receipt.blockNumber,logIndex:matches[0].logIndex,executionEnabled:false as const};
+ return {hash:receipt.transactionHash,blockNumber:receipt.blockNumber,logIndex:matches[0].logIndex,finalityVerified:receipt.blockNumber<=finalized.number,executionEnabled:false as const};
 }
 // Candidate V2 immutable-field binding; verify offsets against official implementation and real fixtures before use.
+
+export async function inspectSourceMessage(client:PublicClient,input:Parameters<typeof inspectCanonicalSourceMessage>[1]){
+ const evidence=await inspectCanonicalSourceMessage(client,input);
+ if(!evidence.finalityVerified)throw new Error('Source not finalized');
+ return evidence;
+}
