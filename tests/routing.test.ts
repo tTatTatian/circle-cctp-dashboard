@@ -11,7 +11,9 @@ test('all domain pairs fail closed and choose expected protocol',()=>{
   assert.equal(r.protocol,s===d||d===4?null:s===4?'CCTP_V1':'CCTP_V2');
   const e=selectRoute('EURC',s,d);
   assert.equal(e.executionEnabled,false);
-  assert.equal(e.protocol,(s===0&&d===6)||(s===6&&d===0)?'CCTPX':null);
+  assert.equal(e.fast,false); // candidate is not verified fast capability
+  if(e.protocol==='CCTPX')assert.match(e.reason,/live token registry/);
+  assert.equal(e.protocol,s!==d&&[0,1,2,3,6,7,26].includes(s)&&[0,1,2,3,6,7,26].includes(d)?'CCTPX':null);
  }
 });
 test('unknown domains rejected',()=>{assert.equal(selectRoute('USDC',999,0).protocol,null);assert.equal(selectRoute('USDC',0,999).protocol,null);});
