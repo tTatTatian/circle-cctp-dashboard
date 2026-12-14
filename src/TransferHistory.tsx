@@ -1,4 +1,4 @@
-import {createPublicClient,http,parseAbi,type Hex} from 'viem';
+import {createPublicClient,http,fallback,parseAbi,type Hex} from 'viem';
 import {sepolia} from 'viem/chains';
 import {lookupTestnetAttestation} from './protocol/attestation';
 import {useEffect,useState} from 'react';
@@ -11,16 +11,18 @@ function RecoveryStatus({hash}:{hash:string}){
  async function check(){controller=new AbortController();const timeout=window.setTimeout(()=>controller.abort(),15000);
  try{const response=await lookupTestnetAttestation(6,hash,controller.signal) as {messages:{status?:string;attestation?:string;message?:string}[]};
  if(!stopped)setStatus(response.messages.length===0?'Awaiting Circle message':response.messages.length!==1?'Multiple messages; manual inspection required':response.messages[0].status==='complete'&&/^0x[0-9a-fA-F]+$/.test(response.messages[0].attestation??'')?'Attestation available — destination settlement not verified':'Circle status: '+(response.messages[0].status??'Unknown'));
+ try{
  const m=response.messages[0]?.message;
  if(response.messages.length===1&&response.messages[0].status==='complete'&&m&&/^0x[0-9a-fA-F]+$/.test(m)&&m.length>=754&&Number(BigInt('0x'+m.slice(10,18)))===6&&Number(BigInt('0x'+m.slice(18,26)))===0){
- const client=createPublicClient({chain:sepolia,transport:http(undefined,{timeout:10000,retryCount:0})});
+ const client=createPublicClient({chain:sepolia,transport:fallback(['https://ethereum-sepolia-rpc.publicnode.com','https://sepolia.drpc.org'].map(url=>http(url,{timeout:8000,retryCount:0})),{retryCount:0})});
  const nonce=('0x'+m.slice(26,90)) as Hex;
  const transmitter='0xE737e5cEBEEBa77EFE34D4aa090756590b1CE275';
  if(await client.getChainId()!==11155111||!(await client.getCode({address:transmitter})))throw new Error('Destination RPC unavailable');
  const used=await client.readContract({address:transmitter,abi:parseAbi(['function usedNonces(bytes32) view returns (uint256)']),functionName:'usedNonces',args:[nonce]});
  if(!stopped)setNonceStatus(used===1n?'Destination nonce consumed — receipt verification required':used===0n?'Destination nonce unused — mint recovery required':'Unexpected nonce state');
- }
- }catch{if(!stopped)setStatus('Attestation lookup unavailable; retrying automatically');}
+ }else if(!stopped)setNonceStatus('Waiting for a complete Base to Ethereum message');
+ }catch(e){if(!stopped)setNonceStatus('Destination inspection failed: '+(e instanceof Error?e.message.split('\n')[0]:String(e)));}
+ }catch(e){if(!stopped){setStatus('Circle lookup failed: '+(e instanceof Error?e.message.split('\n')[0]:String(e)));setNonceStatus('Awaiting fresh Circle response');}}
  finally{window.clearTimeout(timeout);if(!stopped)timer=window.setTimeout(check,15000);}}
  void check();return()=>{stopped=true;window.clearTimeout(timer);controller?.abort();};
  },[hash]);
