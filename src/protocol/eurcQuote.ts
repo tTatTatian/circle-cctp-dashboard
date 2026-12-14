@@ -1,6 +1,6 @@
 import {BridgeKit,CCTPXBridgingProvider,type BridgeParams} from '@circle-fin/bridge-kit';
 import {discoverSpeedQuotes} from './speedQuotes';
-type BridgeResult=Awaited<ReturnType<BridgeKit['bridge']>>;
+type BridgeResult=Parameters<CCTPXBridgingProvider['hasOutstandingTransfer']>[0];
 export function quoteEurc(params:BridgeParams){
  return discoverSpeedQuotes({...params,token:'EURC'});
 }
