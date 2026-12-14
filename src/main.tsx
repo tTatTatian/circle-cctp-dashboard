@@ -1,3 +1,4 @@
+import {discoverSpeedQuotes} from './protocol/speedQuotes';
 import {FeeSummary} from './FeeSummary';
 import {TestnetTransfer} from './TestnetTransfer';
 import { TransferHistory } from './TransferHistory';
@@ -6,7 +7,7 @@ import { createRoot } from 'react-dom/client';
 import { usdcV2Domains, legacyOnlyDomains } from './protocol/registry';
 import { selectRoute, type Asset } from './protocol/routing';
 import './style.css';
-import { connectBrowserWallet, quoteTestnet } from './protocol/walletQuote';
+import { connectBrowserWallet } from './protocol/walletQuote';
 import type { EIP1193Provider } from 'viem';
 function QuotePreview({raw,asset,amount}:{raw:string;asset:Asset;amount:string}){
  let data:Record<string,{unavailable?:string}>;
@@ -17,7 +18,7 @@ function App() {
  const [quoteStatus,setQuoteStatus]=useState('');
  const [quoteAmount,setQuoteAmount]=useState('1');
  const [quoteBusy,setQuoteBusy]=useState(false);
- async function requestQuote(){setQuoteBusy(true);setQuoteStatus('Connecting wallet and estimating testnet fees…');try{const provider=(window as Window & {ethereum?:EIP1193Provider}).ethereum;if(!provider)throw new Error('Open in an EVM wallet browser');const {adapter}=await connectBrowserWallet(provider);const params={from:{adapter,chain:'Base_Sepolia' as const},to:{adapter,chain:'Ethereum_Sepolia' as const},amount:quoteAmount,token:asset};const standard=await quoteTestnet({...params,config:{transferSpeed:'SLOW'}}).then(r=>({protocolFees:r.fees,networkGas:r.gasFees}),e=>({unavailable:e instanceof Error?e.message:'Estimate unavailable'}));const fast=await quoteTestnet({...params,config:{transferSpeed:'FAST'}}).then(r=>({protocolFees:r.fees,networkGas:r.gasFees}),e=>({unavailable:e instanceof Error?e.message:'Estimate unavailable'}));setQuoteStatus(JSON.stringify({standard,fast},(_key,value)=>typeof value==='bigint'?value.toString():value,2));}catch(e){setQuoteStatus(e instanceof Error?e.message:'Quote failed');}finally{setQuoteBusy(false);}}
+ async function requestQuote(){setQuoteBusy(true);setQuoteStatus('Connecting wallet and estimating testnet fees…');try{const provider=(window as Window & {ethereum?:EIP1193Provider}).ethereum;if(!provider)throw new Error('Open in an EVM wallet browser');const {adapter}=await connectBrowserWallet(provider);const params={from:{adapter,chain:'Base_Sepolia' as const},to:{adapter,chain:'Ethereum_Sepolia' as const},amount:quoteAmount,token:asset};const {standard,fast}=await discoverSpeedQuotes(params);setQuoteStatus(JSON.stringify({standard,fast},(_key,value)=>typeof value==='bigint'?value.toString():value,2));}catch(e){setQuoteStatus(e instanceof Error?e.message:'Quote failed');}finally{setQuoteBusy(false);}}
  const [asset,setAsset]=useState<Asset>('USDC');
  const [source,setSource]=useState(6);
  const [destination,setDestination]=useState(0);
