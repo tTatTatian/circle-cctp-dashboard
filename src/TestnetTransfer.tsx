@@ -7,6 +7,7 @@ import {executeTestnetUsdc} from './protocol/testnetExecution';
 export function TestnetTransfer(){
  const active=useRef(false);
  const [status,setStatus]=useState('');
+ const [hashes,setHashes]=useState<{hash:string;chain:number}[]>([]);
  const [amount,setAmount]=useState('1');
  const [review,setReview]=useState<{wallet:string;amount:string;fees:string;createdAt:number}|null>(null);
  const [busy,setBusy]=useState(false);
@@ -28,15 +29,15 @@ export function TestnetTransfer(){
  }
  async function submit(){
  if(active.current||busy||!review)return;
- active.current=true;setBusy(true);setError('');setStatus('Waiting for wallet and testnet execution…');
+ setHashes([]);active.current=true;setBusy(true);setError('');setStatus('Waiting for wallet and testnet execution…');
  const approved=review;setReview(null);
  try{
  const provider=(window as Window & {ethereum?:EIP1193Provider}).ethereum;
  if(!provider)throw new Error('Wallet unavailable');
- const result=await executeTestnetUsdc(provider,approved.amount,approved.wallet,approved);
+ const result=await executeTestnetUsdc(provider,approved.amount,approved.wallet,approved,(message,hash,chain)=>{setStatus(message);if(hash&&chain)setHashes(old=>old.some(x=>x.hash===hash)?old:[...old,{hash,chain}]);});
  setStatus('SDK result: '+result.result.state+' · Transfer '+result.id+' · Independent settlement verification pending.');
  }catch(e){setError(e instanceof Error?e.message:'Transfer interrupted');setStatus('Inspect transfer history before attempting another transfer.');}
  finally{active.current=false;setBusy(false);}
  }
- return <section><h2>USDC testnet transfer review</h2><small>Revision B6 — original layout</small><p>Base Sepolia → Ethereum Sepolia · Standard · Maximum 1 testnet USDC</p><label>Amount<input inputMode="decimal" value={amount} disabled={busy} onChange={e=>{setAmount(e.target.value);setReview(null);setError('');}}/></label><button disabled={busy} onClick={prepare}>Connect wallet and review quote</button>{error&&<p role="alert">{error}</p>}{review&&<div className="quote-card"><div className="quote-caption">Testnet transfer quote</div><div className="quote-amount">{review.amount} USDC</div><div className="quote-route"><span>Base Sepolia</span><span aria-hidden="true">→</span><span>Ethereum Sepolia</span></div><FeeSummary raw={review.fees}/><button className="quote-bridge" disabled={busy} onClick={submit}>Bridge testnet USDC</button><details className="quote-wallet"><summary>Sender and recipient</summary><p>{review.wallet}</p></details><small>Estimates may change before execution.</small></div>}<p role="status">{status}</p><p>Review alone does not submit a transaction. Bridge testnet USDC requests wallet approval. Testnet only.</p></section>;
+ return <section><h2>USDC testnet transfer review</h2><small>Revision B6 — original layout</small><p>Base Sepolia → Ethereum Sepolia · Standard · Maximum 1 testnet USDC</p><label>Amount<input inputMode="decimal" value={amount} disabled={busy} onChange={e=>{setAmount(e.target.value);setReview(null);setError('');}}/></label><button disabled={busy} onClick={prepare}>Connect wallet and review quote</button>{error&&<p role="alert">{error}</p>}{review&&<div className="quote-card"><div className="quote-caption">Testnet transfer quote</div><div className="quote-amount">{review.amount} USDC</div><div className="quote-route"><span>Base Sepolia</span><span aria-hidden="true">→</span><span>Ethereum Sepolia</span></div><FeeSummary raw={review.fees}/><button className="quote-bridge" disabled={busy} onClick={submit}>Bridge testnet USDC</button><details className="quote-wallet"><summary>Sender and recipient</summary><p>{review.wallet}</p></details><small>Estimates may change before execution.</small></div>}<p role="status">{status}</p>{hashes.map(({hash,chain})=><p key={hash} style={{overflowWrap:"anywhere"}}><a target="_blank" rel="noreferrer" href={(chain===84532?"https://sepolia.basescan.org/tx/":"https://sepolia.etherscan.io/tx/")+hash}>{chain===84532?"Base Sepolia":"Ethereum Sepolia"} transaction: {hash}</a></p>)}<p>Review alone does not submit a transaction. Bridge testnet USDC requests wallet approval. Testnet only.</p></section>;
 }
