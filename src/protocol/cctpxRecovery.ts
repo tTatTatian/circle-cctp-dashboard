@@ -20,7 +20,7 @@ export async function inspectEurcRecovery(id:string,provider?:EIP1193Provider){
  const event=JSON.parse(storage.getItem('circle-cctpx-transfer:'+id)??'null');
  const raw=storage.getItem('circle-mainnet-result:'+id);
  const result=raw?JSON.parse(raw) as Result:undefined;
- if(event?.txHash&&record.sourceTx&&event.txHash.toLowerCase()!==record.sourceTx.toLowerCase())throw new Error('Conflicting source hashes');
+ if(event?.transactionHash&&record.sourceTx&&event.transactionHash.toLowerCase()!==record.sourceTx.toLowerCase())throw new Error('Conflicting source hashes');
  const outstanding=result?await new CCTPXBridgingProvider().hasOutstandingTransfer(result):true;
  const chainIds:Readonly<Partial<Record<number,number>>>={0:1,1:43114,2:10,3:42161,6:8453,7:137};
  const chainId=chainIds[intent.route.source];
