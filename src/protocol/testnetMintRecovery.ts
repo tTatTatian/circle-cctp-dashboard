@@ -28,11 +28,13 @@ export async function recoverTestnetMint(provider:EIP1193Provider,id:string,onPr
  if(data.messages.length!==1)throw new Error('Expected exactly one Circle message');
  const {status,message,attestation}=data.messages[0];
  if(status!=='complete'||!/^0x(?:[0-9a-fA-F]{2})+$/.test(attestation))throw new Error('Attestation unavailable');
- const evidence=validateV2Message(message,{sourceDomain:6,destinationDomain:0,recipient:account,amount:1000000n,burnToken:sourceToken});
+ const amount=BigInt('0x'+message.slice(434,498));
+ if(amount<=0n)throw new Error('Invalid testnet amount');
+ const evidence=validateV2Message(message,{sourceDomain:6,destinationDomain:0,recipient:account,amount,burnToken:sourceToken});
  const matches=receipt.logs.filter(l=>l.address.toLowerCase()===transmitter.toLowerCase()).filter(l=>{try{const sent=decodeEventLog({abi,eventName:'MessageSent',data:l.data,topics:l.topics}).args.message.toLowerCase();const m=message.toLowerCase();return sent.length===m.length&&sent.slice(0,26)===m.slice(0,26)&&sent.slice(90,290)===m.slice(90,290)&&sent.slice(298,626)===m.slice(298,626)&&sent.slice(754)===m.slice(754);}catch{return false;}});
  // Circle can populate execution fields after the burn; fail closed if exact binding is unavailable.
  if(matches.length!==1)throw new Error('Source message binding unavailable; no mint submitted');
- if(evidence.feeExecuted>=1000000n)throw new Error('Invalid fee');
+ if(evidence.feeExecuted>=amount)throw new Error('Invalid fee');
  const nonce=evidence.nonce as Hex;
  if(await dest.readContract({address:transmitter,abi,functionName:'usedNonces',args:[nonce]})!==0n)throw new Error('Nonce already consumed; inspect destination receipt');
  await provider.request({method:'wallet_switchEthereumChain',params:[{chainId:'0xaa36a7'}]});
@@ -48,7 +50,7 @@ export async function recoverTestnetMint(provider:EIP1193Provider,id:string,onPr
  onProgress('Destination broadcast: '+hash);
  const minted=await dest.waitForTransactionReceipt({hash,timeout:120000});
  if(minted.status!=='success')throw new Error('Destination transaction failed; inspect recorded hash');
- const transfers=minted.logs.filter(l=>l.address.toLowerCase()===destinationToken.toLowerCase()).filter(l=>{try{const a=decodeEventLog({abi:transferAbi,eventName:'Transfer',data:l.data,topics:l.topics}).args;return a.from==='0x0000000000000000000000000000000000000000'&&getAddress(a.to)===account&&a.value===1000000n-evidence.feeExecuted;}catch{return false;}});
+ const transfers=minted.logs.filter(l=>l.address.toLowerCase()===destinationToken.toLowerCase()).filter(l=>{try{const a=decodeEventLog({abi:transferAbi,eventName:'Transfer',data:l.data,topics:l.topics}).args;return a.from==='0x0000000000000000000000000000000000000000'&&getAddress(a.to)===account&&a.value===amount-evidence.feeExecuted;}catch{return false;}});
  if(transfers.length!==1||await dest.readContract({address:transmitter,abi,functionName:'usedNonces',args:[nonce]})!==1n)throw new Error('Mint receipt requires further inspection');
  onProgress('Mint receipt verified; waiting for finality');
  for(let i=0;i<60;i++){const finalized=await dest.getBlock({blockTag:'finalized'});if(finalized.number>=minted.blockNumber){if((await dest.getBlock({blockNumber:minted.blockNumber})).hash!==minted.blockHash)throw new Error('Destination receipt not canonical');journal.advance(id,'settled');onProgress('Settled — new transfers unlocked');return;}await new Promise(resolve=>setTimeout(resolve,15000));}
