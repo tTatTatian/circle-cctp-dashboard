@@ -1,4 +1,6 @@
 import {CCTPXBridgingProvider} from '@circle-fin/bridge-kit';
+import type {EIP1193Provider} from 'viem';
+import {inspectWalletBatch} from './cctpxBatch';
 import {TransferJournal} from './journal';
 import {withRecoveryLock} from './recoveryLock';
 type Result=Parameters<CCTPXBridgingProvider['hasOutstandingTransfer']>[0];
@@ -7,7 +9,7 @@ export function classifyCctpxSubmission(input:{sourceTx?:string;batchId?:string;
  if(input.batchId||input.outstanding)return 'monitor-batch';
  return 'inspect-uncertain-submission';
 }
-export async function inspectEurcRecovery(id:string){
+export async function inspectEurcRecovery(id:string,provider?:EIP1193Provider){
  return withRecoveryLock(async()=>{
  const storage=window.localStorage;
  const journal=new TransferJournal(storage,'mainnet');
@@ -20,7 +22,10 @@ export async function inspectEurcRecovery(id:string){
  const result=raw?JSON.parse(raw) as Result:undefined;
  if(event?.txHash&&record.sourceTx&&event.txHash.toLowerCase()!==record.sourceTx.toLowerCase())throw new Error('Conflicting source hashes');
  const outstanding=result?await new CCTPXBridgingProvider().hasOutstandingTransfer(result):true;
- return {id,decision:classifyCctpxSubmission({sourceTx:record.sourceTx,batchId:event?.batchId,outstanding,success:result?.state==='success'}),outstanding,replacementAllowed:false as const,retryAuthorized:false as const};
+ const chainIds:Readonly<Partial<Record<number,number>>>={0:1,1:43114,2:10,3:42161,6:8453,7:137};
+ const chainId=chainIds[intent.route.source];
+ const batch=provider&&typeof event?.batchId==='string'&&!record.sourceTx&&chainId?await inspectWalletBatch(provider,{batchId:event.batchId,wallet:intent.review.wallet,chainId}):undefined;
+ return {id,batch,decision:classifyCctpxSubmission({sourceTx:record.sourceTx,batchId:event?.batchId,outstanding,success:result?.state==='success'}),outstanding,replacementAllowed:false as const,retryAuthorized:false as const};
  });
 }
 // Inspection only: never calls bridge or retry. Batch-only results require
