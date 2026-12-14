@@ -3,6 +3,7 @@ import {baseSepolia,sepolia} from 'viem/chains';
 import {lookupTestnetAttestation} from './attestation';
 import {validateV2Message} from './settlement';
 import {withRecoveryLock} from './recoveryLock';
+import {deliveryStatus} from './deliveryStatus';
 import {TransferJournal} from './journal';
 const transmitter='0xE737e5cEBEEBa77EFE34D4aa090756590b1CE275';
 const sourceToken='0x036CbD53842c5426634e7929541eC2318f3dCF7e';
@@ -13,7 +14,7 @@ const received=parseAbi(['event MessageReceived(address indexed caller,uint32 so
 export async function reconcileTestnetMint(id:string){
  return withRecoveryLock(async()=>{
  const journal=new TransferJournal(window.localStorage);
- const record=journal.outstanding().find(r=>r.id===id);
+ const record=journal.list().filter(r=>['submitted','recovery-required','delivered'].includes(r.state)).find(r=>r.id===id);
  if(!record?.sourceTx)return 'Awaiting source transaction';
  const source=createPublicClient({chain:baseSepolia,transport:http('https://base-sepolia-rpc.publicnode.com')});
  const dest=createPublicClient({chain:sepolia,transport:fallback([http('https://ethereum-sepolia-rpc.publicnode.com'),http('https://sepolia.drpc.org')])});
@@ -58,7 +59,7 @@ export async function reconcileTestnetMint(id:string){
  if(matching.length!==1||transfers.length!==1)throw new Error('Destination receipt binding failed: MessageReceived='+matching.length+', USDC mint='+transfers.length);
  if(!record.destinationTx)journal.recordHash(id,'destinationTx',hash);
  if((await dest.getBlock({blockNumber:minted.blockNumber})).hash!==minted.blockHash)throw new Error('Destination receipt not canonical');
- if(finalized.number<minted.blockNumber)return 'Completed — destination mint verified; finality pending (finalized block '+finalized.number+' / required '+minted.blockNumber+')';
+ if(deliveryStatus({receiptVerified:true,canonical:true,finalityVerified:finalized.number>=minted.blockNumber})==='Completed'){if(record.state!=='delivered')journal.advance(id,'delivered');return 'Completed — destination mint verified; finality pending (finalized block '+finalized.number+' / required '+minted.blockNumber+')';}
  journal.advance(id,'settled');return 'Settled — new transfers unlocked';
  });
 }
