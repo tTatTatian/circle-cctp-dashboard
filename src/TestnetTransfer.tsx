@@ -1,3 +1,4 @@
+import {FeeSummary} from './FeeSummary';
 import {useState,useRef} from 'react';
 import type {EIP1193Provider} from 'viem';
 import {connectBrowserWallet,quoteTestnet} from './protocol/walletQuote';
@@ -37,5 +38,5 @@ export function TestnetTransfer(){
  }catch(e){setError(e instanceof Error?e.message:'Transfer interrupted');setStatus('Inspect transfer history before attempting another transfer.');}
  finally{active.current=false;setBusy(false);}
  }
- return <section><h2>USDC testnet transfer review</h2><small>Diagnostic revision B2</small><p>Base Sepolia → Ethereum Sepolia · Standard · Maximum 1 testnet USDC</p><label>Amount<input inputMode="decimal" value={amount} disabled={busy} onChange={e=>{setAmount(e.target.value);setReview(null);setError('');}}/></label><button disabled={busy} onClick={prepare}>Connect wallet and review quote</button>{error&&<p role="alert">{error}</p>}{review&&<><p style={{overflowWrap:'anywhere'}}>Sender and recipient: {review.wallet}</p><p>Amount: {review.amount} testnet USDC</p><p>Application fee: 0%</p><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{review.fees}</pre><button disabled={busy} onClick={submit}>Bridge testnet USDC</button></>}<p role="status">{status}</p><p>Review alone does not submit a transaction. Bridge testnet USDC requests wallet approval. Testnet only.</p></section>;
+ return <section><h2>USDC testnet transfer review</h2><small>Revision B3</small><p>Base Sepolia → Ethereum Sepolia · Standard · Maximum 1 testnet USDC</p><label>Amount<input inputMode="decimal" value={amount} disabled={busy} onChange={e=>{setAmount(e.target.value);setReview(null);setError('');}}/></label><button disabled={busy} onClick={prepare}>Connect wallet and review quote</button>{error&&<p role="alert">{error}</p>}{review&&<><p style={{overflowWrap:'anywhere'}}>Sender and recipient: {review.wallet}</p><p>Amount: {review.amount} testnet USDC</p><p>Application fee: 0%</p><FeeSummary raw={review.fees}/><button disabled={busy} onClick={submit}>Bridge testnet USDC</button></>}<p role="status">{status}</p><p>Review alone does not submit a transaction. Bridge testnet USDC requests wallet approval. Testnet only.</p></section>;
 }
