@@ -12,7 +12,8 @@ import type {TransferRecord} from './protocol/lifecycle';
 function LegacyCancellation({id}:{id:string}){
  const [status,setStatus]=useState('');
  async function reconcile(){try{await withRecoveryLock(async()=>{const j=new TransferJournal(window.localStorage);const record=j.outstanding().find(r=>r.id===id);if(!record||record.sourceTx||record.destinationTx||record.state!=='recovery-required')throw new Error('Record changed');const client=createPublicClient({chain:baseSepolia,transport:http('https://base-sepolia-rpc.publicnode.com')});const address='0x4408302aFaCd5A3A01Fd7D2B1a1632fAA7ea1576';if(await client.getChainId()!==84532)throw new Error('Wrong chain');const [latest,pending,finalized]=await Promise.all([client.getTransactionCount({address,blockTag:'latest'}),client.getTransactionCount({address,blockTag:'pending'}),client.getTransactionCount({address,blockTag:'finalized'})]);if(latest!==2||pending!==2||finalized!==2)throw new Error('Unexpected wallet nonce; manual inspection required');j.advance(id,'cancelled');setStatus('Cancelled');});}catch(e){setStatus(e instanceof Error?e.message:'Reconciliation failed');}}
- return <div><button onClick={reconcile}>Reconcile cancelled attempt</button><p>{status}</p></div>;
+ useEffect(()=>{void reconcile();},[id]);
+ return <div><p role="status">{status||'Checking cancelled attempt automatically…'}</p>{status&&status!=='Cancelled'&&<button onClick={reconcile}>Recheck cancellation</button>}</div>;
 }
 function RecoveryStatus({hash,id,destinationTx}:{hash:string;id:string;destinationTx?:string}){
  const [busy,setBusy]=useState(false);
