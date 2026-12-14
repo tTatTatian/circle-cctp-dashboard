@@ -1,0 +1,7 @@
+type Gas={blockchain:string;token:string;fees:{fee:string}|null};
+function sum(rows:Gas[]){let total=0n;for(const row of rows){const s=row.fees?.fee;if(typeof s!=='string'||!/^\d+(\.\d{1,18})?$/.test(s)||row.token!=='ETH')return 'Unavailable';const [w,f='']=s.split('.');total+=BigInt(w)*10n**18n+BigInt(f.padEnd(18,'0'));}return rows.length?(total/10n**18n).toString()+'.'+(total%10n**18n).toString().padStart(18,'0').replace(/0+$/,'').padEnd(1,'0')+' ETH':'Unavailable';}
+export function FeeSummary({raw}:{raw:string}){
+ const data=JSON.parse(raw) as {protocolFees?:{amount:string|null;token:string}[];networkGas?:Gas[]};
+ const gas=data.networkGas??[];
+ return <><dl><dt>Transfer speed</dt><dd>Standard</dd><dt>Protocol fees reported</dt><dd>{Array.isArray(data.protocolFees)?data.protocolFees.length?data.protocolFees.map((f,i)=><div key={i}>{f.amount??'Unavailable'} {f.token}</div>):'None reported':'Unavailable'}</dd><dt>Source gas</dt><dd>{sum(gas.filter(g=>g.blockchain==='Base_Sepolia'))}</dd><dt>Destination gas</dt><dd>{sum(gas.filter(g=>g.blockchain==='Ethereum_Sepolia'))}</dd><dt>Total estimated gas</dt><dd>{gas.some(g=>g.blockchain==='Base_Sepolia')&&gas.some(g=>g.blockchain==='Ethereum_Sepolia')?sum(gas):'Unavailable'}</dd></dl><p>Estimates may change before execution.</p><details><summary>Advanced technical details</summary><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{raw}</pre></details></>;
+}
