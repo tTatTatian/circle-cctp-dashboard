@@ -22,11 +22,18 @@ export async function inspectEurcRecovery(id:string,provider?:EIP1193Provider){
  const raw=storage.getItem('circle-mainnet-result:'+id);
  const result=raw?JSON.parse(raw) as Result:undefined;
  if(event?.transactionHash&&record.sourceTx&&event.transactionHash.toLowerCase()!==record.sourceTx.toLowerCase())throw new Error('Conflicting source hashes');
+ const steps=result?.steps??[];
+ const transferSteps=steps.filter(s=>s.name==='transfer');
+ if(transferSteps.length>1)throw new Error('Ambiguous SDK transfer steps');
+ const step=transferSteps[0] as {batchId?:string;txHash?:string;transactionHash?:string}|undefined;
+ const batchId=event?.batchId??step?.batchId;
+ const sdkHash=step?.transactionHash??step?.txHash;
+ if(sdkHash&&record.sourceTx&&sdkHash.toLowerCase()!==record.sourceTx.toLowerCase())throw new Error('Conflicting SDK source hash');
  const outstanding=result?await new CCTPXBridgingProvider().hasOutstandingTransfer(result):true;
  const chainIds:Readonly<Partial<Record<number,number>>>={0:1,1:43114,2:10,3:42161,6:8453,7:137};
  const chainId=chainIds[intent.route.source];
- const batch=provider&&typeof event?.batchId==='string'&&!record.sourceTx&&chainId?await inspectWalletBatch(readOnlyRecoveryProvider(provider),{batchId:event.batchId,wallet:intent.review.wallet,chainId}):undefined;
- return {id,batch,decision:classifyCctpxSubmission({sourceTx:record.sourceTx,batchId:event?.batchId,outstanding,success:result?.state==='success'}),outstanding,replacementAllowed:false as const,retryAuthorized:false as const};
+ const batch=provider&&typeof batchId==='string'&&!record.sourceTx&&chainId?await inspectWalletBatch(readOnlyRecoveryProvider(provider),{batchId,wallet:intent.review.wallet,chainId}):undefined;
+ return {id,batch,decision:classifyCctpxSubmission({sourceTx:record.sourceTx,batchId,outstanding,success:result?.state==='success'}),outstanding,replacementAllowed:false as const,retryAuthorized:false as const};
  });
 }
 // Inspection only: never calls bridge or retry. Batch-only results require
