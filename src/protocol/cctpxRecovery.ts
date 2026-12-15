@@ -1,3 +1,4 @@
+import {readOnlyRecoveryProvider} from './cctpxReadOnlyProvider';
 import {CCTPXBridgingProvider} from '@circle-fin/bridge-kit';
 import type {EIP1193Provider} from 'viem';
 import {inspectWalletBatch} from './cctpxBatch';
@@ -24,7 +25,7 @@ export async function inspectEurcRecovery(id:string,provider?:EIP1193Provider){
  const outstanding=result?await new CCTPXBridgingProvider().hasOutstandingTransfer(result):true;
  const chainIds:Readonly<Partial<Record<number,number>>>={0:1,1:43114,2:10,3:42161,6:8453,7:137};
  const chainId=chainIds[intent.route.source];
- const batch=provider&&typeof event?.batchId==='string'&&!record.sourceTx&&chainId?await inspectWalletBatch(provider,{batchId:event.batchId,wallet:intent.review.wallet,chainId}):undefined;
+ const batch=provider&&typeof event?.batchId==='string'&&!record.sourceTx&&chainId?await inspectWalletBatch(readOnlyRecoveryProvider(provider),{batchId:event.batchId,wallet:intent.review.wallet,chainId}):undefined;
  return {id,batch,decision:classifyCctpxSubmission({sourceTx:record.sourceTx,batchId:event?.batchId,outstanding,success:result?.state==='success'}),outstanding,replacementAllowed:false as const,retryAuthorized:false as const};
  });
 }
