@@ -21,18 +21,19 @@ jobs:
           python3 - <<'PY'
           import pathlib,re
           root=pathlib.Path('node_modules/@circle-fin')
-          pattern=re.compile(r'crossChainTransfer|CrossChainTokenService|hasOutstandingTransfer|tokenRegistry|crossChainTokenService',re.I)
-          count=0
-          for p in root.rglob('*'):
-              if not p.is_file() or p.suffix not in ('.js','.ts','.mjs','.cjs','.json') or p.stat().st_size>20000000: continue
-              if 'cctpx' not in str(p).lower() and 'bridge-kit' not in str(p).lower(): continue
-              s=p.read_text(errors='replace')
-              for m in list(pattern.finditer(s))[:12]:
-                  print(str(p),s[max(0,m.start()-180):m.end()+350].replace('\n',' '))
-                  count+=1
-                  if count>=100: break
-              if count>=100: break
-          print('Matched excerpts:',count)
+          patterns=[r'const CCTPX_SERVICE_ADDRESS_EVM_(?:MAINNET|TESTNET)\s*=.*',r'name:\s*["\x27]crossChainTransfer["\x27]',r'function crossChainTransfer\(',r'crossChainTransfer\s*\(',r'resolveTokenManager',r'hasOutstandingTransfer\s*\(',r'/v[12]/[^"\x27\s]*tokens',r'const EURC =']
+          for pat in patterns:
+              print('PATTERN',pat)
+              count=0
+              for p in root.rglob('*.mjs'):
+                  if p.stat().st_size>30000000: continue
+                  s=p.read_text(errors='replace')
+                  for m in re.finditer(pat,s):
+                      print(str(p),s[max(0,m.start()-100):m.end()+2200].replace('\n',' '))
+                      count+=1
+                      if count>=5: break
+                  if count>=5: break
+              print('Matches',count)
           PY
       - run: npm test
       - run: npm run build
