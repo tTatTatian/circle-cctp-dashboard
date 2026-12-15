@@ -1,5 +1,4 @@
 import {readOnlyRecoveryProvider} from './cctpxReadOnlyProvider';
-import {readOnlyRecoveryProvider} from './cctpxReadOnlyProvider';
 import {CCTPXBridgingProvider} from '@circle-fin/bridge-kit';
 import type {EIP1193Provider} from 'viem';
 import {inspectWalletBatch} from './cctpxBatch';
