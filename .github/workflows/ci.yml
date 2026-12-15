@@ -15,5 +15,24 @@ jobs:
         with:
           node-version: '22'
       - run: npm install --no-audit --no-fund
+      - name: Inspect installed Circle CCTPx definitions
+        run: |
+          npm ls @circle-fin/bridge-kit @circle-fin/provider-cctpx || true
+          python3 - <<'PY'
+          import pathlib,re
+          root=pathlib.Path('node_modules/@circle-fin')
+          pattern=re.compile(r'crossChainTransfer|CrossChainTokenService|hasOutstandingTransfer|tokenRegistry|crossChainTokenService',re.I)
+          count=0
+          for p in root.rglob('*'):
+              if not p.is_file() or p.suffix not in ('.js','.ts','.mjs','.cjs','.json') or p.stat().st_size>20000000: continue
+              if 'cctpx' not in str(p).lower() and 'bridge-kit' not in str(p).lower(): continue
+              s=p.read_text(errors='replace')
+              for m in list(pattern.finditer(s))[:12]:
+                  print(str(p),s[max(0,m.start()-180):m.end()+350].replace('\n',' '))
+                  count+=1
+                  if count>=100: break
+              if count>=100: break
+          print('Matched excerpts:',count)
+          PY
       - run: npm test
       - run: npm run build
