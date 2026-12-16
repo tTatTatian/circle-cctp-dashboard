@@ -1,0 +1,18 @@
+import {BridgeKit,CCTPXBridgingProvider} from '@circle-fin/bridge-kit';
+import {getAddress,type EIP1193Provider} from 'viem';
+import {connectBrowserWallet} from './walletQuote';
+import {readOnlyRecoveryProvider} from './cctpxReadOnlyProvider';
+type Result=Parameters<BridgeKit['retry']>[0];
+export async function pollCctpxRetry(result:Result,provider:EIP1193Provider,wallet:string,sourceTx:string){
+ if(!/^0x[0-9a-fA-F]{64}$/.test(sourceTx)||result.state!=='error')throw new Error('Invalid recovery result');
+ const transfers=result.steps.filter(s=>s.name==='transfer');
+ const step=transfers[0] as {state:string;txHash?:string;transactionHash?:string}|undefined;
+ if(transfers.length!==1||step?.state!=='success'||(step.transactionHash??step.txHash)?.toLowerCase()!==sourceTx.toLowerCase())throw new Error('Source hash mismatch');
+ const failed=result.steps.filter(s=>s.state==='error');
+ if(!failed.length||failed.some(s=>!['fetchAttestation','forward'].includes(s.name)))throw new Error('Not forward-only');
+ const {address,adapter}=await connectBrowserWallet(readOnlyRecoveryProvider(provider));
+ if(getAddress(address)!==getAddress(wallet))throw new Error('Wallet mismatch');
+ return new BridgeKit().retry(result,{from:adapter,to:adapter});
+}
+// Polling adapter only; wallet signing and sending are denied.
+// Dashboard invocation requires independently verified source and registry evidence.
