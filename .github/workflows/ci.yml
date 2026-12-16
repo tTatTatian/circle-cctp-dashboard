@@ -63,7 +63,7 @@ jobs:
         run: |
           node --input-type=module <<'JS'
           import {createPublicClient,http,keccak256,getAddress} from 'viem';
-          const networks=[[1,'https://ethereum-rpc.publicnode.com'],[8453,'https://base-rpc.publicnode.com'],[43114,'https://avalanche-c-chain-rpc.publicnode.com']];
+          const networks=[[1,'https://ethereum-rpc.publicnode.com'],[8453,'https://base-rpc.publicnode.com'],[43114,'https://avalanche-c-chain-rpc.publicnode.com'],[480,'https://worldchain-mainnet.g.alchemy.com/public'],[57073,'https://rpc-gel.inkonchain.com']];
           const slot='0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc';
           for(const [chainId,url] of networks){
             try{
@@ -72,7 +72,11 @@ jobs:
               const blockNumber=await client.getBlockNumber();
               for(const address of ['0x431871229103b780868f8C6BB820cd16ECf942BC','0x8c27579e24f9f19d96724e19fc059dacd1469e10']){
                 const raw=await client.getStorageAt({address,slot,blockNumber});
-                if(!raw||!/^0x0{24}[0-9a-fA-F]{40}$/.test(raw)||BigInt(raw)===0n)throw Error('unsupported proxy');
+                if(!raw||!/^0x0{24}[0-9a-fA-F]{40}$/.test(raw)||BigInt(raw)===0n){
+                  const code=await client.getBytecode({address,blockNumber});
+                  console.log(JSON.stringify({chainId,address,blockNumber:String(blockNumber),codeHash:code&&code!=='0x'?keccak256(code):null,codePrefix:code?.slice(0,200),slot:raw,authorization:false}));
+                  continue;
+                }
                 const implementation=getAddress('0x'+raw.slice(-40));
                 const proxyCode=await client.getBytecode({address,blockNumber});
                 const implCode=await client.getBytecode({address:implementation,blockNumber});
