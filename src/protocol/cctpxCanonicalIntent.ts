@@ -1,0 +1,18 @@
+import {getAddress,parseAbiItem,toEventSelector,type PublicClient,type Hex,type Address} from 'viem';
+import {decodeCctpxDirectTransfer} from './cctpxDecoder';
+import {matchEurcIntent,type EurcIntent} from './cctpxIntentBinding';
+const messageTopic=toEventSelector(parseAbiItem('event MessageSent(bytes message)'));
+export async function inspectCanonicalCctpxIntent(client:PublicClient,input:{hash:Hex;chainId:number;environment:'mainnet'|'testnet';intent:EurcIntent;registry:{tokenId:string;decimals:number};transmitter:Address}){
+ if(await client.getChainId()!==input.chainId)throw new Error('Wrong source chain');
+ const tx=await client.getTransaction({hash:input.hash});
+ const receipt=await client.getTransactionReceipt({hash:input.hash});
+ if(tx.hash!==input.hash||receipt.transactionHash!==input.hash||receipt.status!=='success'||tx.blockHash!==receipt.blockHash)throw new Error('Unconfirmed source transfer');
+ if((await client.getBlock({blockNumber:receipt.blockNumber})).hash!==receipt.blockHash)throw new Error('Noncanonical source receipt');
+ const decoded=decodeCctpxDirectTransfer(tx,input.environment,input.intent.source);
+ if(!matchEurcIntent(input.intent,decoded,input.registry))throw new Error('EURC intent mismatch');
+ const messages=receipt.logs.filter(l=>getAddress(l.address)===getAddress(input.transmitter)&&l.topics[0]===messageTopic);
+ if(messages.length!==1)throw new Error('Expected unique CCTP source message');
+ return {sourceTx:input.hash,blockHash:receipt.blockHash,decoded,messageLog:messages[0],retryAuthorized:false as const};
+}
+// Candidate only: chain/domain mapping, registry, transmitter and proxy identity
+// must be independently verified before recovery authorization.
