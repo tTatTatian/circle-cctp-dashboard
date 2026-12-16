@@ -2,6 +2,7 @@ import {useState} from 'react';
 import type {EIP1193Provider} from 'viem';
 import {TransferJournal} from './protocol/journal';
 import {inspectEurcRecovery} from './protocol/cctpxRecovery';
+import {inspectJournalEurcEvidence} from './protocol/cctpxRecoveryEvidence';
 export function EurcRecovery(){
  const [status,setStatus]=useState('');
  const [busy,setBusy]=useState(false);
@@ -12,7 +13,17 @@ export function EurcRecovery(){
  const records=journal.list().filter(r=>['submitted','recovery-required','delivered'].includes(r.state)).filter(r=>JSON.parse(localStorage.getItem('circle-mainnet-intent:'+r.id)??'null')?.route?.asset==='EURC');
  const provider=(window as Window & {ethereum?:EIP1193Provider}).ethereum;
  const results=[];
- for(const record of records)results.push(await inspectEurcRecovery(record.id,provider));
+ for(const record of records){
+ try{
+ const inspection=await inspectEurcRecovery(record.id,provider);
+ let evidence:unknown=null;
+ if(provider&&record.sourceTx){
+ try{evidence=await inspectJournalEurcEvidence(record.id,provider);}
+ catch(e){evidence={status:'inspection-required',reason:e instanceof Error?e.message:String(e)};}
+ }
+ results.push({inspection,evidence});
+ }catch(e){results.push({id:record.id,status:'inspection-required',reason:e instanceof Error?e.message:String(e)});}
+ }
  setStatus(results.length?JSON.stringify(results,null,2):'No recoverable EURC transfers on this device.');
  }catch(e){setStatus(e instanceof Error?e.message:'Recovery inspection failed');}finally{setBusy(false);}
  }
