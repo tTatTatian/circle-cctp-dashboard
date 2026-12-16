@@ -35,5 +35,29 @@ jobs:
                   if count>=5: break
               print('Matches',count)
           PY
+      - name: Inspect live Circle EURC registry
+        run: |
+          for host in iris-api.circle.com iris-api-sandbox.circle.com; do
+            echo "Registry: $host"
+            if curl --fail --silent --show-error --max-time 25 "https://$host/v2/cctpx/tokens" -o /tmp/cctpx-registry.json; then
+              python3 - <<'PY'
+          import json
+          data=json.load(open('/tmp/cctpx-registry.json'))
+          print('Root type:',type(data).__name__)
+          if isinstance(data,dict): print('Root keys:',list(data))
+          def walk(x):
+              if isinstance(x,dict):
+                  if any(isinstance(v,str) and v.upper()=='EURC' for v in x.values()):
+                      print(json.dumps(x)[:16000])
+                  else:
+                      for v in x.values(): walk(v)
+              elif isinstance(x,list):
+                  for v in x: walk(v)
+          walk(data)
+          PY
+            else
+              echo "Registry unavailable; no execution authorization"
+            fi
+          done
       - run: npm test
       - run: npm run build
