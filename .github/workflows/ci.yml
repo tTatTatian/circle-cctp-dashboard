@@ -106,7 +106,7 @@ jobs:
             const logs=[];
             for(let offset=0n;offset<10000n;offset+=100n){
               try{
-                logs.push(...await client.getLogs({address:'0x60a3e35cc302bfa44cb288bc5a4f316fdb1adb42',event:parseAbiItem('event Transfer(address indexed from,address indexed to,uint256 value)'),args:{to:'0x0000000000000000000000000000000000000000'},fromBlock:tip-offset-99n,toBlock:tip-offset}));
+                logs.push(...await client.getLogs({address:'0x431871229103b780868f8C6BB820cd16ECf942BC',fromBlock:tip-offset-99n,toBlock:tip-offset}));
               }catch(e){console.log('Log window failed:',String(e));break;}
               if(logs.length>=30)break;
             }
@@ -120,7 +120,7 @@ jobs:
               const data=await response.json();
               console.log(JSON.stringify({hash,status:response.status,messages:Array.isArray(data.messages)?data.messages.map(m=>({status:m.status,message:m.message,attestation:m.attestation,decodedMessage:m.decodedMessage,forwardTxHash:m.forwardTxHash})):[],authorization:false}));
             }
-            console.log('Candidate service logs:',logs.length);
+            console.log('Actual CCTPx service logs:',logs.length);
           }catch(e){console.log('Fixture discovery unavailable:',String(e));}
           JS
       - run: npm test
