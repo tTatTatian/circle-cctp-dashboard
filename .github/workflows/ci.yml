@@ -125,5 +125,20 @@ jobs:
           }catch(e){console.log('Fixture discovery unavailable:',chainId,String(e));}
           }
           JS
+      - name: Trace known EURC destination receipts
+        run: |
+          node --input-type=module <<'JS'
+          import {createPublicClient,http,decodeFunctionData,parseAbi} from 'viem';
+          const client=createPublicClient({transport:http('https://ethereum-rpc.publicnode.com',{timeout:10000,retryCount:0})});
+          for(const hash of ['0xb1c5851a4d8a464d68e100318dfb50d34d7d4b6696cc82671c7fb7149cb03944','0xcc68c8de0d31b43dc5b0e512b2ca59dd9e656e1845323e8989aa0f0e1b09801a']){
+            try{
+              const tx=await client.getTransaction({hash});
+              const receipt=await client.getTransactionReceipt({hash});
+              if(await client.getChainId()!==1||receipt.status!=='success'||tx.to?.toLowerCase()!=='0x81d40f21f12a8f0e3252bccb954d722d4c464b64')throw Error('Unexpected receipt');
+              const {args:[message,attestation]}=decodeFunctionData({abi:parseAbi(['function receiveMessage(bytes message, bytes attestation) returns (bool)']),data:tx.input});
+              console.log(JSON.stringify({hash,sourceDomain:Number(BigInt('0x'+message.slice(10,18))),destinationDomain:Number(BigInt('0x'+message.slice(18,26))),nonce:'0x'+message.slice(26,90),body:'0x'+message.slice(298),message,attestation,authorization:false}));
+            }catch(e){console.log('Trace failed',hash,String(e));}
+          }
+          JS
       - run: npm test
       - run: npm run build
