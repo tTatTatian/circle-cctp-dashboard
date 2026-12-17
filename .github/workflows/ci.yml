@@ -118,7 +118,7 @@ jobs:
               const data=await response.json();
               console.log(JSON.stringify({hash,status:response.status,messages:Array.isArray(data.messages)?data.messages.map(m=>({status:m.status,message:m.message,attestation:m.attestation,decodedMessage:m.decodedMessage,forwardTxHash:m.forwardTxHash})):[],authorization:false}));
             }
-            console.log('Candidate token transfer logs:',logs.length);
+            console.log('Candidate service logs:',logs.length);
           }catch(e){console.log('Fixture discovery unavailable:',String(e));}
           JS
       - run: npm test
