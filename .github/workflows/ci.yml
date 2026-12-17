@@ -125,6 +125,18 @@ jobs:
           }catch(e){console.log('Fixture discovery unavailable:',chainId,String(e));}
           }
           JS
+      - name: Look up captured EURC nonces in Circle Iris
+        run: |
+          node --input-type=module <<'JS'
+          for(const nonce of ['0xbce8690724a964955cb61b4674c51cbfbc97c08748412781e4fc3d3bb72c68be','0x8ad64580803f4b9466ada9120439a4a243cc461daf12668abde2263d2ce08d8c']){
+            try{
+              const response=await fetch('https://iris-api.circle.com/v2/messages/6?nonce='+nonce,{signal:AbortSignal.timeout(15000)});
+              const data=await response.json();
+              const matches=(data.messages??[]).filter(m=>m.eventNonce?.toLowerCase()===nonce||m.message?.slice(26,90).toLowerCase()===nonce.slice(2));
+              console.log(JSON.stringify({nonce,status:response.status,matches,authorization:false}));
+            }catch(e){console.log('Iris lookup failed',String(e));}
+          }
+          JS
       - name: Trace known EURC destination receipts
         run: |
           node --input-type=module <<'JS'
