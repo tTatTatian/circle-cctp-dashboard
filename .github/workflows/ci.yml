@@ -104,13 +104,13 @@ jobs:
             if(await client.getChainId()!==8453)throw Error('Wrong chain');
             const tip=await client.getBlockNumber();
             const logs=[];
-            for(let offset=0n;offset<2000n;offset+=100n){
+            for(let offset=0n;offset<10000n;offset+=100n){
               try{
-                logs.push(...await client.getLogs({address:'0x60a3e35cc302bfa44cb288bc5a4f316fdb1adb42',event:parseAbiItem('event Transfer(address indexed from,address indexed to,uint256 value)'),args:{to:'0x8c27579e24f9f19d96724e19fc059dacd1469e10'},fromBlock:tip-offset-99n,toBlock:tip-offset}));
+                logs.push(...await client.getLogs({address:'0x60a3e35cc302bfa44cb288bc5a4f316fdb1adb42',event:parseAbiItem('event Transfer(address indexed from,address indexed to,uint256 value)'),args:{to:'0x0000000000000000000000000000000000000000'},fromBlock:tip-offset-99n,toBlock:tip-offset}));
               }catch(e){console.log('Log window failed:',String(e));break;}
-              if(logs.length>=5)break;
+              if(logs.length>=30)break;
             }
-            for(const hash of [...new Set(logs.map(l=>l.transactionHash))].slice(-5)){
+            for(const hash of [...new Set(logs.map(l=>l.transactionHash))].slice(0,30)){
               if(!hash)continue;
               const tx=await client.getTransaction({hash});
               if(tx.to?.toLowerCase()!=='0x431871229103b780868f8c6bb820cd16ecf942bc')continue;
