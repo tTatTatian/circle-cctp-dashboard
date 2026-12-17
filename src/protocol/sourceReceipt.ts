@@ -7,13 +7,14 @@ export async function inspectCanonicalSourceMessage(client:PublicClient,input:{c
  const finalized=await client.getBlock({blockTag:'finalized'});
  if((await client.getBlock({blockNumber:receipt.blockNumber})).hash!==receipt.blockHash)throw new Error('Noncanonical source receipt');
  const attested=input.attestedMessage.toLowerCase();
- if(!/^0x(?:[0-9a-f]{2})+$/.test(attested)||attested.length<754)throw new Error('Invalid attested message');
+ if(!/^0x(?:[0-9a-f]{2})+$/.test(attested)||(attested.length<754&&!(attested.length===678&&attested.slice(298,322)==='8b99e90a0000000000000002')))throw new Error('Invalid attested message');
  const matches=receipt.logs.filter(log=>{
  if(getAddress(log.address)!==getAddress(input.transmitter))return false;
  try{
  const sent=decodeEventLog({abi,data:log.data,topics:log.topics}).args.message.toLowerCase();
  // V2 attestation can populate nonce, executed finality, fee and expiration.
  // Compare immutable header/body ranges, including hook data.
+ if(attested.length===678&&attested.slice(298,322)==='8b99e90a0000000000000002')return sent.length===attested.length&&sent.slice(0,26)===attested.slice(0,26)&&sent.slice(90,290)===attested.slice(90,290)&&sent.slice(298,514)===attested.slice(298,514)&&sent.slice(578)===attested.slice(578)&&sent.slice(514,578)===attested.slice(514,578);
  return sent.length===attested.length&&sent.slice(0,26)===attested.slice(0,26)&&sent.slice(90,290)===attested.slice(90,290)&&sent.slice(298,626)===attested.slice(298,626)&&sent.slice(754)===attested.slice(754);
  }catch{return false;}
  });
