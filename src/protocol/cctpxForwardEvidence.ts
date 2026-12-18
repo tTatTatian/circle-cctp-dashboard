@@ -1,3 +1,4 @@
+import {inspectLatestNonce} from './nonceInspection';
 import {getAddress,type PublicClient,type Hex} from 'viem';
 import {inspectCanonicalCctpxIntent} from './cctpxCanonicalIntent';
 import {fetchMainnetEurcRegistry} from './cctpxRegistry';
@@ -19,7 +20,9 @@ export async function inspectCctpxForwardEvidence(sourceClient:PublicClient,dest
  const body=decodeCctpxMessageBody(('0x'+input.message.slice(298)) as Hex);
  if(body.tokenId.toLowerCase()!==registry.tokenId.toLowerCase()||body.amount!==original.decoded.amount||body.sourceAddress!==getAddress(input.intent.wallet)||body.destinationAddress!==getAddress(input.intent.recipient)||body.feeExecuted!==0n)throw new Error('Attested EURC intent mismatch or unsupported fee');
  const attestation=await inspectCctpxAttestation(destinationClient,{chainId:destinationChain,sourceDomain:source,destinationDomain:destination,transmitter:destinationTransmitter,message:input.message,attestation:input.attestation});
- return {original,binding,attestation,decision:attestation.nonceEvidence.consumed?'inspect-delivery':'forward-candidate',retryAuthorized:false as const,replacementAllowed:false as const};
+ const latestNonce=await inspectLatestNonce(destinationClient,{chainId:destinationChain,transmitter:destinationTransmitter,nonce:attestation.nonce});
+ if(latestNonce.blockNumber<attestation.nonceEvidence.blockNumber||attestation.nonceEvidence.consumed&&!latestNonce.consumed)throw new Error('Inconsistent nonce observations');
+ return {original,binding,attestation,latestNonce,decision:latestNonce.consumed?'inspect-delivery':'forward-candidate',retryAuthorized:false as const,replacementAllowed:false as const};
 }
 // Finalized nonce evidence alone cannot authorize a retry; latest nonce,
 // deployed identity and journal/SDK binding must also be verified.
