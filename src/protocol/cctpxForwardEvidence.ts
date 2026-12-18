@@ -1,0 +1,25 @@
+import {getAddress,type PublicClient,type Hex} from 'viem';
+import {inspectCanonicalCctpxIntent} from './cctpxCanonicalIntent';
+import {fetchMainnetEurcRegistry} from './cctpxRegistry';
+import {inspectSourceMessage} from './sourceReceipt';
+import {inspectCctpxAttestation} from './cctpxAttestationEvidence';
+import {decodeCctpxMessageBody} from './cctpxMessage';
+import {documentedMainnetContracts} from './trustedContracts';
+import type {EurcIntent} from './cctpxIntentBinding';
+const chains:Readonly<Partial<Record<number,number>>>={0:1,1:43114,6:8453,14:480,21:57073};
+export async function inspectCctpxForwardEvidence(sourceClient:PublicClient,destinationClient:PublicClient,input:{intent:EurcIntent;sourceTx:Hex;message:Hex;attestation:Hex}){
+ const {source,destination}=input.intent;
+ const sourceChain=chains[source],destinationChain=chains[destination];
+ if(!sourceChain||!destinationChain||source===destination)throw new Error('Unverified chain mapping');
+ const registry=await fetchMainnetEurcRegistry(source,destination);
+ const sourceTransmitter=documentedMainnetContracts(source).messageTransmitter;
+ const destinationTransmitter=documentedMainnetContracts(destination).messageTransmitter;
+ const original=await inspectCanonicalCctpxIntent(sourceClient,{hash:input.sourceTx,chainId:sourceChain,environment:'mainnet',intent:input.intent,registry,transmitter:sourceTransmitter});
+ const binding=await inspectSourceMessage(sourceClient,{chainId:sourceChain,hash:input.sourceTx,transmitter:sourceTransmitter,attestedMessage:input.message});
+ const body=decodeCctpxMessageBody(('0x'+input.message.slice(298)) as Hex);
+ if(body.tokenId.toLowerCase()!==registry.tokenId.toLowerCase()||body.amount!==original.decoded.amount||body.sourceAddress!==getAddress(input.intent.wallet)||body.destinationAddress!==getAddress(input.intent.recipient)||body.feeExecuted!==0n)throw new Error('Attested EURC intent mismatch or unsupported fee');
+ const attestation=await inspectCctpxAttestation(destinationClient,{chainId:destinationChain,sourceDomain:source,destinationDomain:destination,transmitter:destinationTransmitter,message:input.message,attestation:input.attestation});
+ return {original,binding,attestation,decision:attestation.nonceEvidence.consumed?'inspect-delivery':'forward-candidate',retryAuthorized:false as const,replacementAllowed:false as const};
+}
+// Finalized nonce evidence alone cannot authorize a retry; latest nonce,
+// deployed identity and journal/SDK binding must also be verified.
