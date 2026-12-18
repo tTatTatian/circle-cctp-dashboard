@@ -8,6 +8,10 @@ export async function inspectCanonicalCctpxIntent(client:PublicClient,input:{has
  const receipt=await client.getTransactionReceipt({hash:input.hash});
  if(tx.hash!==input.hash||receipt.transactionHash!==input.hash||receipt.status!=='success'||tx.blockHash!==receipt.blockHash)throw new Error('Unconfirmed source transfer');
  if((await client.getBlock({blockNumber:receipt.blockNumber})).hash!==receipt.blockHash)throw new Error('Noncanonical source receipt');
+ const finalized=await client.getBlock({blockTag:'finalized'});
+ if(finalized.number===null||receipt.blockNumber>finalized.number)throw new Error('Source transfer not finalized');
+ const code=await client.getCode({address:tx.from,blockNumber:receipt.blockNumber});
+ if(code!==undefined&&code!=='0x')throw new Error('Contract-mediated source requires separate authorization');
  const decoded=decodeCctpxDirectTransfer(tx,input.environment,input.intent.source);
  if(!matchEurcIntent(input.intent,decoded,input.registry))throw new Error('EURC intent mismatch');
  const messages=receipt.logs.filter(l=>getAddress(l.address)===getAddress(input.transmitter)&&l.topics[0]===messageTopic);
