@@ -95,161 +95,82 @@ jobs:
             }catch(e){console.log('Proxy evidence unavailable',chainId,String(e));}
           }
           JS
-      - name: Locate and verify original EURC Base transactions
+      - name: Verify exact EURC source and destination receipt fixtures
         run: |
           cat > .ci-eurc-source.ts <<'TS'
-          import {createPublicClient,http,fallback,decodeFunctionData,parseAbi,parseAbiItem,getAddress,formatUnits,type Hex} from 'viem';
+          import {createPublicClient,http,fallback,decodeFunctionData,decodeEventLog,parseAbi,parseAbiItem,getAddress,type Hex} from 'viem';
           import {decodeCctpxMessageBody} from './src/protocol/cctpxMessage';
           import {inspectSourceMessage} from './src/protocol/sourceReceipt';
-          import {inspectCctpxSettlement} from './src/protocol/cctpxSettlement';
-          import {mainnetEurcTokenId} from './src/protocol/cctpxRegistry';
+          import {inspectCctpxAttestation} from './src/protocol/cctpxAttestationEvidence';
+          import {inspectCctpxDelivery} from './src/protocol/cctpxDeliveryBinding';
+          import {mainnetEurcTokenId,fetchMainnetEurcRegistry} from './src/protocol/cctpxRegistry';
           const base=createPublicClient({transport:fallback(['https://mainnet.base.org','https://base.drpc.org','https://base-rpc.publicnode.com'].map(url=>http(url,{timeout:8000,retryCount:0})),{retryCount:0})});
           const eth=createPublicClient({transport:http('https://ethereum-rpc.publicnode.com',{timeout:8000,retryCount:0})});
           const transmitter=getAddress('0x81d40f21f12a8f0e3252bccb954d722d4c464b64');
           const token=getAddress('0x60a3e35cc302bfa44cb288bc5a4f316fdb1adb42');
-          const transferEvent=parseAbiItem('event Transfer(address indexed from,address indexed to,uint256 value)');
-          const destinations=[
-            {hash:'0xb1c5851a4d8a464d68e100318dfb50d34d7d4b6696cc82671c7fb7149cb03944',amount:163952523n},
-            {hash:'0xcc68c8de0d31b43dc5b0e512b2ca59dd9e656e1845323e8989aa0f0e1b09801a',amount:891000000n}
+          const manager=getAddress('0x8c27579e24f9f19d96724e19fc059dacd1469e10');
+          const service=getAddress('0x431871229103b780868f8c6bb820cd16ecf942bc');
+          const sourceContract=getAddress('0x4f4b212af8b5020399dde325e1bc5b33b53db70b');
+          const transferAbi=[parseAbiItem('event Transfer(address indexed from,address indexed to,uint256 value)')];
+          // Explorer-discovered candidates, not authorization or wallet ownership proof.
+          const fixtures=[
+            {destinationTx:'0xb1c5851a4d8a464d68e100318dfb50d34d7d4b6696cc82671c7fb7149cb03944',sourceTx:'0x1d2166edc1ff0265f41747f49b3089d4a4102e5f480f68ee95038566df955fd6',sourceBlock:71236887n,amount:163952523n},
+            {destinationTx:'0xcc68c8de0d31b43dc5b0e512b2ca59dd9e656e1845323e8989aa0f0e1b09801a',sourceTx:'0x1f55542d8e73f30e9084528b17a80bb5f3175ad8001045fdb9778ee759712d59',sourceBlock:71242063n,amount:891000000n}
           ] as const;
           const equal=(a:unknown,b:string)=>typeof a==='string'&&a.toLowerCase()===b.toLowerCase();
           const print=(value:unknown)=>console.log(JSON.stringify(value,(_,v)=>typeof v==='bigint'?v.toString():v));
-          const hashPattern=/^0x[0-9a-fA-F]{64}$/;
-          async function blockAtOrBefore(timestamp:bigint){
-            const tip=await base.getBlock({blockTag:'latest'});
-            if(timestamp>=tip.timestamp)return tip.number;
-            // Base blocks generally advance at two-second intervals. Verify
-            // both sides of the estimated bracket before binary searching.
-            const delta=(tip.timestamp-timestamp)/2n;
-            const estimate=delta<tip.number?tip.number-delta:1n;
-            let span=100n;
-            for(let attempt=0;attempt<6;attempt++,span*=2n){
-              let low=estimate>span?estimate-span:1n;
-              let high=estimate+span<tip.number?estimate+span:tip.number;
-              const [lower,upper]=await Promise.all([base.getBlock({blockNumber:low}),base.getBlock({blockNumber:high})]);
-              if(lower.timestamp>timestamp||upper.timestamp<timestamp)continue;
-              while(low<high){
-                const mid=(low+high+1n)/2n;
-                if((await base.getBlock({blockNumber:mid})).timestamp<=timestamp)low=mid;
-                else high=mid-1n;
-              }
-              return low;
-            }
-            throw Error('Could not bracket Base block timestamp');
-          }
-          async function indexCandidates(sender:string,amount:bigint){
-            const hashes:Hex[]=[];
-            // The indexer suggests candidates only; it never authorizes them.
-            try{
-              for(let page=1;page<=4;page++){
-                const params=new URLSearchParams({module:'account',action:'tokentx',address:sender,contractaddress:token,page:String(page),offset:'100',sort:'desc'});
-                const response=await fetch('https://base.blockscout.com/api?'+params,{signal:AbortSignal.timeout(8000),redirect:'error'});
-                if(!response.ok)break;
-                const payload=await response.json();
-                if(!Array.isArray(payload.result))break;
-                for(const item of payload.result){
-                  if(equal(item.from,sender)&&equal(item.contractAddress,token)&&String(item.value)===String(amount)&&hashPattern.test(item.hash))hashes.push(item.hash as Hex);
-                }
-                if(payload.result.length<100)break;
-              }
-            }catch(e){console.log('Optional legacy index unavailable',String(e));}
-            if(hashes.length)return hashes;
-            try{
-              let params=new URLSearchParams({type:'ERC-20',token:token});
-              for(let page=0;page<4;page++){
-                const response=await fetch('https://base.blockscout.com/api/v2/addresses/'+sender+'/token-transfers?'+params,{signal:AbortSignal.timeout(8000),redirect:'error'});
-                if(!response.ok){print({type:'EURC_INDEX_STATUS',status:response.status});break;}
-                const payload=await response.json();
-                if(!Array.isArray(payload.items))break;
-                for(const item of payload.items){
-                  if(equal(item.from?.hash,sender)&&equal(item.token?.address_hash??item.token?.address,token)&&String(item.total?.value)===String(amount)&&hashPattern.test(item.transaction_hash))hashes.push(item.transaction_hash as Hex);
-                }
-                if(!payload.next_page_params)break;
-                params=new URLSearchParams({...payload.next_page_params,type:'ERC-20',token:token});
-              }
-            }catch(e){console.log('Optional v2 index unavailable',String(e));}
-            return hashes;
-          }
           async function main(){
             if(await base.getChainId()!==8453||await eth.getChainId()!==1)throw Error('RPC chain mismatch');
-            for(const target of destinations){
+            for(const fixture of fixtures){
               try{
-                const tx=await eth.getTransaction({hash:target.hash});
-                const receipt=await eth.getTransactionReceipt({hash:target.hash});
-                const block=await eth.getBlock({blockNumber:receipt.blockNumber});
-                if(receipt.status!=='success'||!equal(receipt.transactionHash,target.hash)||!equal(tx.hash,target.hash)||!equal(tx.to,transmitter)||receipt.blockHash!==block.hash||tx.blockHash!==block.hash)throw Error('Unexpected destination receipt');
-                const {args:[message,attestation]}=decodeFunctionData({abi:parseAbi(['function receiveMessage(bytes message,bytes attestation) returns (bool)']),data:tx.input});
+                const {sourceTx,destinationTx,amount}=fixture;
+                const [destination,received,source,sent]=await Promise.all([eth.getTransaction({hash:destinationTx}),eth.getTransactionReceipt({hash:destinationTx}),base.getTransaction({hash:sourceTx}),base.getTransactionReceipt({hash:sourceTx})]);
+                if(received.status!=='success'||sent.status!=='success'||!equal(received.transactionHash,destinationTx)||!equal(destination.hash,destinationTx)||!equal(sent.transactionHash,sourceTx)||!equal(source.hash,sourceTx)||!equal(destination.to,transmitter)||destination.blockHash!==received.blockHash||source.blockHash!==sent.blockHash||sent.blockNumber!==fixture.sourceBlock)throw Error('Unexpected source or destination receipt');
+                const [sourceBlock,destinationBlock]=await Promise.all([base.getBlock({blockNumber:sent.blockNumber}),eth.getBlock({blockNumber:received.blockNumber})]);
+                if(sourceBlock.hash!==sent.blockHash||destinationBlock.hash!==received.blockHash||sourceBlock.timestamp>destinationBlock.timestamp)throw Error('Noncanonical or inverted source and destination');
+                const {args:[message,attestation]}=decodeFunctionData({abi:parseAbi(['function receiveMessage(bytes message,bytes attestation) returns (bool)']),data:destination.input});
                 if(message.slice(2,26)!=='000000010000000600000000')throw Error('Unexpected V2 source or destination domain');
                 const body=decodeCctpxMessageBody(('0x'+message.slice(298)) as Hex);
-                if(!equal(body.tokenId,mainnetEurcTokenId)||body.amount!==target.amount)throw Error('Unexpected EURC destination message');
+                if(!equal(body.tokenId,mainnetEurcTokenId)||body.amount!==amount||!equal(body.sourceAddress,sourceContract))throw Error('Unexpected EURC message');
                 const nonce='0x'+message.slice(26,90);
-                print({type:'EURC_DESTINATION_ANCHOR',destinationTx:target.hash,timestamp:block.timestamp,sourceAddress:body.sourceAddress,amount:body.amount,nonce});
-                const seen=new Set<string>();
-                const verified:Hex[]=[];
-                let matchingIris=0;
-                async function check(hash:Hex){
-                  if(seen.has(hash.toLowerCase()))return;
-                  seen.add(hash.toLowerCase());
+                const tokenTransfers=sent.logs.flatMap(log=>{
+                  if(!equal(log.address,token))return [];
                   try{
-                    const sourceReceipt=await base.getTransactionReceipt({hash});
-                    if(sourceReceipt.status!=='success')return;
-                    const sourceBlock=await base.getBlock({blockNumber:sourceReceipt.blockNumber});
-                    if(sourceBlock.hash!==sourceReceipt.blockHash||sourceBlock.timestamp>block.timestamp)return;
-                    const response=await fetch('https://iris-api.circle.com/v2/messages/6?transactionHash='+hash,{signal:AbortSignal.timeout(10000),redirect:'error'});
-                    if(!response.ok)return;
-                    const payload=await response.json();
-                    const matches=Array.isArray(payload.messages)?payload.messages.filter((m:any)=>m.status==='complete'&&equal(m.message,message)&&equal(m.attestation,attestation)):[];
-                    if(matches.length!==1)return;
-                    matchingIris++;
-                    const sourceTx=await base.getTransaction({hash});
-                    print({type:'EURC_SOURCE_IRIS_MATCH',destinationTx:target.hash,sourceTx:hash,nonce,blockNumber:sourceReceipt.blockNumber,from:sourceTx.from,to:sourceTx.to,input:sourceTx.input,sourceLogs:sourceReceipt.logs.map(l=>({address:l.address,topics:l.topics,data:l.data,logIndex:l.logIndex})),authorization:false});
-                    const proof=await inspectSourceMessage(base,{chainId:8453,hash,transmitter,attestedMessage:message});
-                    verified.push(hash);
-                    print({type:'EURC_SOURCE_RECEIPT_MATCH',destinationTx:target.hash,sourceTx:hash,nonce,proof,authorization:false});
-                  }catch(e){print({type:'EURC_CANDIDATE_REJECTED',sourceTx:hash,error:String(e),authorization:false});}
-                }
-                // First try the sender's historical token transfers, then use
-                // bounded time-anchored RPC logs if the index is incomplete.
-                const indexed=await indexCandidates(body.sourceAddress,body.amount);
-                print({type:'EURC_INDEX_CANDIDATES',destinationTx:target.hash,count:indexed.length});
-                for(const hash of indexed)await check(hash);
-                if(verified.length===0){
-                  const anchor=await blockAtOrBefore(block.timestamp);
-                  const floor=await blockAtOrBefore(block.timestamp-86400n);
-                  print({type:'EURC_RPC_SEARCH_RANGE',destinationTx:target.hash,fromBlock:floor,toBlock:anchor,timestamp:block.timestamp});
-                  let windows=0,failedWindows=0;
-                  for(let high=anchor;high>=floor&&windows<440&&verified.length===0;){
-                    const ranges:{fromBlock:bigint;toBlock:bigint}[]=[];
-                    for(let i=0;i<4&&high>=floor&&windows<440;i++){
-                      const low=high-99n>floor?high-99n:floor;
-                      ranges.push({fromBlock:low,toBlock:high});
-                      high=low-1n;windows++;
-                    }
-                    const batches=await Promise.all(ranges.map(async range=>{
-                      try{return await base.getLogs({address:token,event:transferEvent,args:{from:body.sourceAddress},...range,strict:true});}
-                      catch{failedWindows++;return [];}
-                    }));
-                    for(const logs of batches)for(const log of logs){
-                      if(log.args.value===body.amount&&log.transactionHash)await check(log.transactionHash);
-                    }
-                  }
-                  print({type:'EURC_RPC_SEARCH_SUMMARY',destinationTx:target.hash,windows,failedWindows,candidates:seen.size});
-                }
-                if(verified.length!==1){
-                  print({type:'EURC_SOURCE_UNRESOLVED',destinationTx:target.hash,matchingIris,verifiedCount:verified.length,candidates:seen.size,authorization:false});
-                  continue;
-                }
-                const sourceTx=verified[0];
+                    const {args}=decodeEventLog({abi:transferAbi,data:log.data,topics:log.topics,strict:true});
+                    return [args];
+                  }catch{return [];}
+                });
+                const matchingTransfers=tokenTransfers.filter(t=>equal(t.from,body.sourceAddress)&&equal(t.to,manager)&&t.value===amount);
+                print({type:'EURC_SOURCE_RECEIPT_OBSERVED',sourceTx,destinationTx,nonce,from:source.from,to:source.to,input:source.input,sourceBlock:sent.blockNumber,sourceTimestamp:sourceBlock.timestamp,destinationTimestamp:destinationBlock.timestamp,sourceAddress:body.sourceAddress,matchingTokenTransfers:matchingTransfers.length,tokenTransfers,sourceLogs:sent.logs.map(l=>({address:l.address,topics:l.topics,data:l.data,logIndex:l.logIndex})),authorization:false});
+                if(matchingTransfers.length!==1)throw Error('Exact EURC source debit not unique');
+                const response=await fetch('https://iris-api.circle.com/v2/messages/6?transactionHash='+sourceTx,{signal:AbortSignal.timeout(10000),redirect:'error'});
+                if(!response.ok)throw Error('Circle source transaction lookup unavailable: '+response.status);
+                const payload=await response.json();
+                const matches=Array.isArray(payload.messages)?payload.messages.filter((m:any)=>m.status==='complete'&&equal(m.message,message)&&equal(m.attestation,attestation)):[];
+                if(matches.length!==1)throw Error('Source hash does not uniquely match destination attestation');
+                print({type:'EURC_SOURCE_IRIS_MATCH',sourceTx,destinationTx,nonce,authorization:false});
+                const proof=await inspectSourceMessage(base,{chainId:8453,hash:sourceTx,transmitter,attestedMessage:message});
+                print({type:'EURC_SOURCE_RECEIPT_MATCH',sourceTx,destinationTx,nonce,proof,authorization:false});
+                // Verify settlement evidence independently of direct user-wallet
+                // intent: an observed source contract is not the outer signer.
+                const directIntentCandidate=equal(source.from,body.sourceAddress)&&equal(source.to,service);
+                print({type:'EURC_SOURCE_CALL_CLASSIFICATION',sourceTx,outerSigner:source.from,outerTarget:source.to,messageSource:body.sourceAddress,directIntentCandidate,authorization:false});
                 try{
-                  const result=await inspectCctpxSettlement(base,eth,{intent:{wallet:body.sourceAddress,recipient:body.destinationAddress,amount:formatUnits(body.amount,6),source:6,destination:0},sourceTx,destinationTx:target.hash,message,attestation,expectedDelivery:target.amount});
-                  print({type:'EURC_SETTLEMENT_CANDIDATE',destinationTx:target.hash,sourceTx,nonce,result,authorization:false});
-                }catch(e){print({type:'EURC_SETTLEMENT_UNRESOLVED',destinationTx:target.hash,sourceTx,error:String(e),authorization:false});}
-              }catch(e){print({type:'EURC_SOURCE_LOOKUP_FAILED',destinationTx:target.hash,error:String(e),authorization:false});}
+                  const registry=await fetchMainnetEurcRegistry(6,0);
+                  if(body.feeExecuted!==0n||body.amount!==amount)throw Error('Unexpected executed fee');
+                  const settlement=await inspectCctpxDelivery(base,eth,{source:{chainId:8453,hash:sourceTx,transmitter,attestedMessage:message},destination:{chainId:1,hash:destinationTx,transmitter},tokenDelivery:{token:getAddress(registry.deployments[1].tokenAddress),recipient:body.destinationAddress,expectedAmount:amount}});
+                  print({type:'EURC_DELIVERY_CANDIDATE',sourceTx,destinationTx,nonce,settlement,authorization:false});
+                }catch(e){print({type:'EURC_DELIVERY_UNRESOLVED',sourceTx,destinationTx,error:String(e),authorization:false});}
+                try{
+                  const evidence=await inspectCctpxAttestation(eth,{chainId:1,sourceDomain:6,destinationDomain:0,transmitter,message,attestation});
+                  print({type:'EURC_ATTESTATION_CANDIDATE',sourceTx,destinationTx,nonce,evidence,authorization:false});
+                }catch(e){print({type:'EURC_ATTESTATION_UNRESOLVED',sourceTx,destinationTx,error:String(e),authorization:false});}
+              }catch(e){print({type:'EURC_SOURCE_UNRESOLVED',sourceTx:fixture.sourceTx,destinationTx:fixture.destinationTx,error:String(e),authorization:false});}
             }
           }
           main().catch(e=>print({type:'EURC_DIAGNOSTIC_UNAVAILABLE',error:String(e),authorization:false}));
           TS
-          timeout 300s ./node_modules/.bin/tsx .ci-eurc-source.ts || echo 'Historical diagnostics timed out; no execution authorization'
+          timeout 120s ./node_modules/.bin/tsx .ci-eurc-source.ts || echo 'Historical diagnostics timed out; no execution authorization'
           rm -f .ci-eurc-source.ts
       - run: npm test
       - run: npm run build
