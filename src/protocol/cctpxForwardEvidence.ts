@@ -1,3 +1,4 @@
+import {cctpxServiceAddresses} from './cctpxDecoder';
 import {inspectLatestNonce} from './nonceInspection';
 import {getAddress,type PublicClient,type Hex} from 'viem';
 import {inspectCanonicalCctpxIntent} from './cctpxCanonicalIntent';
@@ -17,6 +18,9 @@ export async function inspectCctpxForwardEvidence(sourceClient:PublicClient,dest
  const destinationTransmitter=documentedMainnetContracts(destination).messageTransmitter;
  const original=await inspectCanonicalCctpxIntent(sourceClient,{hash:input.sourceTx,chainId:sourceChain,environment:'mainnet',intent:input.intent,registry,transmitter:sourceTransmitter});
  const binding=await inspectSourceMessage(sourceClient,{chainId:sourceChain,hash:input.sourceTx,transmitter:sourceTransmitter,attestedMessage:input.message});
+ const header=input.message.toLowerCase();
+ const service='0'.repeat(24)+cctpxServiceAddresses.mainnet.slice(2).toLowerCase();
+ if(header.slice(90,154)!==service||header.slice(154,218)!==service||header.slice(218,282)!=='0'.repeat(64))throw new Error('Unexpected CCTPx message endpoints or destination caller');
  const body=decodeCctpxMessageBody(('0x'+input.message.slice(298)) as Hex);
  if(body.tokenId.toLowerCase()!==registry.tokenId.toLowerCase()||body.amount!==original.decoded.amount||body.sourceAddress!==getAddress(input.intent.wallet)||body.destinationAddress!==getAddress(input.intent.recipient)||body.feeExecuted!==0n)throw new Error('Attested EURC intent mismatch or unsupported fee');
  const attestation=await inspectCctpxAttestation(destinationClient,{chainId:destinationChain,sourceDomain:source,destinationDomain:destination,transmitter:destinationTransmitter,message:input.message,attestation:input.attestation});
