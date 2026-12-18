@@ -98,12 +98,12 @@ jobs:
       - name: Locate and verify original EURC Base transactions
         run: |
           cat > .ci-eurc-source.ts <<'TS'
-          import {createPublicClient,http,decodeFunctionData,parseAbi,parseAbiItem,getAddress,formatUnits,type Hex} from 'viem';
+          import {createPublicClient,http,fallback,decodeFunctionData,parseAbi,parseAbiItem,getAddress,formatUnits,type Hex} from 'viem';
           import {decodeCctpxMessageBody} from './src/protocol/cctpxMessage';
           import {inspectSourceMessage} from './src/protocol/sourceReceipt';
           import {inspectCctpxSettlement} from './src/protocol/cctpxSettlement';
           import {mainnetEurcTokenId} from './src/protocol/cctpxRegistry';
-          const base=createPublicClient({transport:http('https://base-rpc.publicnode.com',{timeout:8000,retryCount:0})});
+          const base=createPublicClient({transport:fallback(['https://mainnet.base.org','https://base.drpc.org','https://base-rpc.publicnode.com'].map(url=>http(url,{timeout:8000,retryCount:0})),{retryCount:0})});
           const eth=createPublicClient({transport:http('https://ethereum-rpc.publicnode.com',{timeout:8000,retryCount:0})});
           const transmitter=getAddress('0x81d40f21f12a8f0e3252bccb954d722d4c464b64');
           const token=getAddress('0x60a3e35cc302bfa44cb288bc5a4f316fdb1adb42');
@@ -116,13 +116,26 @@ jobs:
           const print=(value:unknown)=>console.log(JSON.stringify(value,(_,v)=>typeof v==='bigint'?v.toString():v));
           const hashPattern=/^0x[0-9a-fA-F]{64}$/;
           async function blockAtOrBefore(timestamp:bigint){
-            let low=1n,high=await base.getBlockNumber();
-            while(low<high){
-              const mid=(low+high+1n)/2n;
-              if((await base.getBlock({blockNumber:mid})).timestamp<=timestamp)low=mid;
-              else high=mid-1n;
+            const tip=await base.getBlock({blockTag:'latest'});
+            if(timestamp>=tip.timestamp)return tip.number;
+            // Base blocks generally advance at two-second intervals. Verify
+            // both sides of the estimated bracket before binary searching.
+            const delta=(tip.timestamp-timestamp)/2n;
+            const estimate=delta<tip.number?tip.number-delta:1n;
+            let span=100n;
+            for(let attempt=0;attempt<6;attempt++,span*=2n){
+              let low=estimate>span?estimate-span:1n;
+              let high=estimate+span<tip.number?estimate+span:tip.number;
+              const [lower,upper]=await Promise.all([base.getBlock({blockNumber:low}),base.getBlock({blockNumber:high})]);
+              if(lower.timestamp>timestamp||upper.timestamp<timestamp)continue;
+              while(low<high){
+                const mid=(low+high+1n)/2n;
+                if((await base.getBlock({blockNumber:mid})).timestamp<=timestamp)low=mid;
+                else high=mid-1n;
+              }
+              return low;
             }
-            return low;
+            throw Error('Could not bracket Base block timestamp');
           }
           async function indexCandidates(sender:string,amount:bigint){
             const hashes:Hex[]=[];
@@ -139,7 +152,22 @@ jobs:
                 }
                 if(payload.result.length<100)break;
               }
-            }catch(e){console.log('Optional index unavailable',String(e));}
+            }catch(e){console.log('Optional legacy index unavailable',String(e));}
+            if(hashes.length)return hashes;
+            try{
+              let params=new URLSearchParams({type:'ERC-20',token:token});
+              for(let page=0;page<4;page++){
+                const response=await fetch('https://base.blockscout.com/api/v2/addresses/'+sender+'/token-transfers?'+params,{signal:AbortSignal.timeout(8000),redirect:'error'});
+                if(!response.ok){print({type:'EURC_INDEX_STATUS',status:response.status});break;}
+                const payload=await response.json();
+                if(!Array.isArray(payload.items))break;
+                for(const item of payload.items){
+                  if(equal(item.from?.hash,sender)&&equal(item.token?.address_hash??item.token?.address,token)&&String(item.total?.value)===String(amount)&&hashPattern.test(item.transaction_hash))hashes.push(item.transaction_hash as Hex);
+                }
+                if(!payload.next_page_params)break;
+                params=new URLSearchParams({...payload.next_page_params,type:'ERC-20',token:token});
+              }
+            }catch(e){console.log('Optional v2 index unavailable',String(e));}
             return hashes;
           }
           async function main(){
@@ -155,6 +183,7 @@ jobs:
                 const body=decodeCctpxMessageBody(('0x'+message.slice(298)) as Hex);
                 if(!equal(body.tokenId,mainnetEurcTokenId)||body.amount!==target.amount)throw Error('Unexpected EURC destination message');
                 const nonce='0x'+message.slice(26,90);
+                print({type:'EURC_DESTINATION_ANCHOR',destinationTx:target.hash,timestamp:block.timestamp,sourceAddress:body.sourceAddress,amount:body.amount,nonce});
                 const seen=new Set<string>();
                 const verified:Hex[]=[];
                 let matchingIris=0;
@@ -181,7 +210,9 @@ jobs:
                 }
                 // First try the sender's historical token transfers, then use
                 // bounded time-anchored RPC logs if the index is incomplete.
-                for(const hash of await indexCandidates(body.sourceAddress,body.amount))await check(hash);
+                const indexed=await indexCandidates(body.sourceAddress,body.amount);
+                print({type:'EURC_INDEX_CANDIDATES',destinationTx:target.hash,count:indexed.length});
+                for(const hash of indexed)await check(hash);
                 if(verified.length===0){
                   const anchor=await blockAtOrBefore(block.timestamp);
                   const floor=await blockAtOrBefore(block.timestamp-86400n);
