@@ -1,3 +1,4 @@
+import {verifyCctpxContractIdentity} from './cctpxContractIdentity';
 import {cctpxServiceAddresses} from './cctpxDecoder';
 import {inspectLatestNonce} from './nonceInspection';
 import {getAddress,type PublicClient,type Hex} from 'viem';
@@ -13,6 +14,7 @@ export async function inspectCctpxForwardEvidence(sourceClient:PublicClient,dest
  const {source,destination}=input.intent;
  const sourceChain=chains[source],destinationChain=chains[destination];
  if(!sourceChain||!destinationChain||source===destination)throw new Error('Unverified chain mapping');
+ const [sourceIdentity,destinationIdentity]=await Promise.all([verifyCctpxContractIdentity(sourceClient,source),verifyCctpxContractIdentity(destinationClient,destination)]);
  const registry=await fetchMainnetEurcRegistry(source,destination);
  const sourceTransmitter=documentedMainnetContracts(source).messageTransmitter;
  const destinationTransmitter=documentedMainnetContracts(destination).messageTransmitter;
@@ -26,7 +28,7 @@ export async function inspectCctpxForwardEvidence(sourceClient:PublicClient,dest
  const attestation=await inspectCctpxAttestation(destinationClient,{chainId:destinationChain,sourceDomain:source,destinationDomain:destination,transmitter:destinationTransmitter,message:input.message,attestation:input.attestation});
  const latestNonce=await inspectLatestNonce(destinationClient,{chainId:destinationChain,transmitter:destinationTransmitter,nonce:attestation.nonce});
  if(latestNonce.blockNumber<attestation.nonceEvidence.blockNumber||attestation.nonceEvidence.consumed&&!latestNonce.consumed)throw new Error('Inconsistent nonce observations');
- return {original,binding,attestation,latestNonce,decision:latestNonce.consumed?'inspect-delivery':'forward-candidate',retryAuthorized:false as const,replacementAllowed:false as const};
+ return {sourceIdentity,destinationIdentity,original,binding,attestation,latestNonce,decision:latestNonce.consumed?'inspect-delivery':'forward-candidate',retryAuthorized:false as const,replacementAllowed:false as const};
 }
 // Finalized nonce evidence alone cannot authorize a retry; latest nonce,
 // deployed identity and journal/SDK binding must also be verified.
