@@ -1,4 +1,5 @@
 import {getAddress,parseAbiItem,toEventSelector,type PublicClient,type Hex,type Address} from 'viem';
+import {inspectCctpxNativeFeePolicy} from './cctpxFeePolicy';
 import {decodeCctpxSignedQuote} from './cctpxSignedQuote';
 import {decodeCctpxDirectTransfer} from './cctpxDecoder';
 import {matchEurcIntent,type EurcIntent} from './cctpxIntentBinding';
@@ -16,9 +17,11 @@ export async function inspectCanonicalCctpxIntent(client:PublicClient,input:{has
  const decoded=decodeCctpxDirectTransfer(tx,input.environment,input.intent.source);
  if(!matchEurcIntent(input.intent,decoded,input.registry))throw new Error('EURC intent mismatch');
  const quote=decoded.signedQuote==='0x'?null:decodeCctpxSignedQuote(decoded.signedQuote);
+ const nativeFeePolicy=quote?inspectCctpxNativeFeePolicy(decoded):null;
+ if(!nativeFeePolicy&&decoded.minFinalityThreshold<2000)throw new Error('Missing pre-finality quote');
  const messages=receipt.logs.filter(l=>getAddress(l.address)===getAddress(input.transmitter)&&l.topics[0]===messageTopic);
  if(messages.length!==1)throw new Error('Expected unique CCTP source message');
- return {sourceTx:input.hash,blockHash:receipt.blockHash,decoded,quote,messageLog:messages[0],retryAuthorized:false as const};
+ return {sourceTx:input.hash,blockHash:receipt.blockHash,decoded,quote,nativeFeePolicy,messageLog:messages[0],retryAuthorized:false as const};
 }
 // Candidate only: chain/domain mapping, registry, transmitter and proxy identity
 // must be independently verified before recovery authorization.
