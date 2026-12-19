@@ -1,17 +1,28 @@
 import {type PublicClient,type EIP1193Provider} from 'viem';
 import {inspectCctpxForwardEvidence} from './cctpxForwardEvidence';
 import {pollCctpxRetry} from './cctpxPollRetry';
+import {TransferJournal} from './journal';
 import {withRecoveryLock} from './recoveryLock';
 type Input=Parameters<typeof inspectCctpxForwardEvidence>[2];
 type Result=Parameters<typeof pollCctpxRetry>[0];
 // Inspection-only SDK continuation; never authorizes wallet signing or a replacement transfer.
-export async function inspectAndPollCctpx(source:PublicClient,destination:PublicClient,provider:EIP1193Provider,input:Input,result:Result){
+export async function inspectAndPollCctpx(source:PublicClient,destination:PublicClient,provider:EIP1193Provider,id:string,message:Input['message'],attestation:Input['attestation']){
  return withRecoveryLock(async()=>{
+ const storage=window.localStorage;
+ const record=new TransferJournal(storage,'mainnet').list().find(r=>r.id===id);
+ if(!record?.sourceTx||!/^0x[0-9a-fA-F]{64}$/.test(record.sourceTx)||record.destinationTx||!['submitted','recovery-required'].includes(record.state))throw Error('No eligible journal recovery');
+ const saved=JSON.parse(storage.getItem('circle-mainnet-intent:'+id)??'null');
+ if(saved?.route?.asset!=='EURC'||saved.route.protocol!=='CCTPX')throw Error('Invalid recovery route');
+ const raw=storage.getItem('circle-mainnet-result:'+id);
+ if(!raw)throw Error('Missing SDK recovery result');
+ const result=JSON.parse(raw) as Result;
+ const input:Input={sourceTx:record.sourceTx as Input['sourceTx'],message,attestation,intent:{wallet:saved.review.wallet,recipient:saved.review.recipient,amount:saved.review.amount,source:saved.route.source,destination:saved.route.destination}};
  const evidence=await inspectCctpxForwardEvidence(source,destination,input);
  if(evidence.decision==='inspect-delivery')return {decision:'inspect-delivery' as const,evidence};
  if(!evidence.original.nativeFeePolicy)throw Error('Missing canonical fee evidence');
  const polled=await pollCctpxRetry(result,provider,input.intent.wallet,input.sourceTx);
+ storage.setItem('circle-mainnet-result:'+id,JSON.stringify(polled,(_k,v)=>typeof v==='bigint'?v.toString():v));
  return {decision:'polled' as const,evidence,result:polled};
  });
 }
-// Not a dashboard entry point: persisted SDK route and journal binding still required.
+// SDK route metadata validation and dashboard scheduling remain required.
