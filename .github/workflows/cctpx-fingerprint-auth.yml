@@ -30,7 +30,15 @@ jobs:
           if(!Array.isArray(records)||records.length!==2)throw Error('Missing core records');
           let count=0; const failures=[];
           async function check(chain,address,hash){
-            const v=await fetch('https://sourcify.dev/server/v2/contract/'+chain+'/'+address+'?fields=runtimeBytecode',{signal:AbortSignal.timeout(20000)}).then(r=>r.json());
+            let v;
+            for(const candidate of [...new Set([address,address.toLowerCase()])]){
+              for(const fields of ['runtimeBytecode','all']){
+                v=await fetch('https://sourcify.dev/server/v2/contract/'+chain+'/'+candidate+'?fields='+fields,{signal:AbortSignal.timeout(20000)}).then(r=>r.json());
+                if(v.runtimeBytecode?.onchainBytecode)break;
+                console.log(JSON.stringify({chain,address,candidate,fields,error:v.message,customCode:v.customCode}));
+              }
+              if(v.runtimeBytecode?.onchainBytecode)break;
+            }
             const code=v.runtimeBytecode?.onchainBytecode;
             const observedHash=typeof code==='string'&&/^0x[0-9a-f]+$/i.test(code)?keccak256(code):null;
             if(v.runtimeMatch!=='exact_match'||observedHash?.toLowerCase()!==hash.toLowerCase()){
