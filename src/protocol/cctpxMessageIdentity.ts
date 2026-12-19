@@ -17,3 +17,12 @@ export function inspectCctpxMessageIdentity(source:Hex,destination:Hex){
  // transmitter, fee policy and destination delivery must be verified separately.
  return {immutableFieldsMatched:true as const,settlementVerified:false as const,retryAuthorized:false as const};
 }
+
+export function extractCandidateAttestedNonce(source:Hex,attested:Hex){
+ inspectCctpxMessageIdentity(source,attested);
+ const nonce=('0x'+attested.slice(26,90)) as Hex;
+ if(!/^0x[0-9a-fA-F]{64}$/.test(nonce)||BigInt(nonce)===0n)throw new Error('Missing attested nonce');
+ const sourceNonce=('0x'+source.slice(26,90)) as Hex;
+ if(BigInt(sourceNonce)!==0n&&sourceNonce.toLowerCase()!==nonce.toLowerCase())throw new Error('Source nonce mismatch');
+ return {nonce,destinationDomain:Number.parseInt(attested.slice(18,26),16),attestationVerified:false as const,retryAuthorized:false as const};
+}
