@@ -20,6 +20,14 @@ export async function verifyCctpxContractIdentity(client:PublicClient,domain:num
  const resolved=await client.readContract({address:service,abi:parseAbi(['function resolveTokenManager(bytes32) view returns (address)']),functionName:'resolveTokenManager',args:[mainnetEurcTokenId],blockNumber});
  if(getAddress(resolved)!==manager)throw new Error('Unexpected token manager');
  const implementation=await client.readContract({address:manager,abi:parseAbi(['function implementation() view returns (address)']),functionName:'implementation',blockNumber});
+ const beacon=await client.readContract({address:manager,abi:parseAbi(['function SERVICE() view returns (address)']),functionName:'SERVICE',blockNumber});
+ if(getAddress(beacon)!==service)throw new Error('Unexpected manager beacon');
+ const pin=await client.getStorageAt({address:manager,slot:'0x34479c2c8e653bbc1e0ab743fa96b8a07bc0e89422b0704bfee04a4d01248478',blockNumber});
+ if(!pin||!/^0x0{24}[0-9a-fA-F]{40}$/.test(pin))throw new Error('Invalid manager pin');
+ const pinned=getAddress('0x'+pin.slice(-40));
+ const pinnedCode=BigInt(pin)!==0n?await client.getBytecode({address:pinned,blockNumber}):undefined;
+ const active=pinnedCode&&pinnedCode!=='0x'?pinned:await client.readContract({address:service,abi:parseAbi(['function tokenManagerImplementation() view returns (address)']),functionName:'tokenManagerImplementation',blockNumber});
+ if(getAddress(active)!==getAddress(implementation))throw new Error('Manager resolution mismatch');
  if(getAddress(implementation)!==getAddress(expected.managerImplementation))throw new Error('Unexpected manager implementation');
  for(const [address,hash] of [[manager,expected.managerHash],[implementation,expected.managerImplementationHash]] as const){
  const code=await client.getBytecode({address,blockNumber});
