@@ -9,7 +9,7 @@ export function inspectCctpxMessageIdentity(source:Hex,destination:Hex){
  if(a.slice(2,10)!=='00000001'||b.slice(2,10)!=='00000001')throw new Error('Unsupported message version');
  const same=(start:number,end:number)=>a.slice(2+start*2,2+end*2)===b.slice(2+start*2,2+end*2);
  if(a.slice(298,306)!=='00000001'||b.slice(298,306)!=='00000001')throw new Error('Unsupported burn message version');
- if(!same(0,12)||!same(44,144)||!same(148,344)||a.slice(754)!==b.slice(754))throw new Error('Immutable CCTP message fields mismatch');
+ if(!same(0,12)||!same(44,144)||!same(148,312)||a.slice(754)!==b.slice(754))throw new Error('Immutable CCTP message fields mismatch');
  const maxFee=BigInt('0x'+b.slice(562,626));
  const fee=BigInt('0x'+b.slice(626,690));
  if(fee>maxFee)throw new Error('Executed fee exceeds maximum');
