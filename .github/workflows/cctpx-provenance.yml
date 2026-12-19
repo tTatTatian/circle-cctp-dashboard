@@ -1,0 +1,28 @@
+name: CCTPx deployment provenance
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/cctpx-provenance.yml'
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Inspect independent verified deployment records
+        run: |
+          python3 - <<'PY'
+          import json, urllib.request
+          addresses=['0x431871229103b780868f8C6BB820cd16ECf942BC','0x8c27579e24f9f19d96724e19fc059dacd1469e10','0x81D40F21F12A8F0E3252Bccb954D722d4c464B64','0x0931dC7Af6d6b113C93016a59f3016E3405848Cd']
+          for chain in [8453,1]:
+              for address in addresses:
+                  url=f'https://sourcify.dev/server/v2/contract/{chain}/{address}?fields=all'
+                  try:
+                      with urllib.request.urlopen(url,timeout=15) as response:
+                          data=json.load(response)
+                      print(json.dumps(dict(chain=chain,address=address,url=url,match=data.get('match'),runtimeMatch=data.get('runtimeMatch'),creationMatch=data.get('creationMatch'),deployment=data.get('deployment'),compilation=data.get('compilation'),authorization=False),default=str))
+                  except Exception as e:
+                      print(json.dumps(dict(chain=chain,address=address,url=url,error=str(e),authorization=False)))
+          PY
