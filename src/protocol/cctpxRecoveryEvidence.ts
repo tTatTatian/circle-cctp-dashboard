@@ -1,4 +1,5 @@
 import {createPublicClient,custom,type EIP1193Provider,type Hex} from 'viem';
+import {verifyCctpxContractIdentity} from './cctpxContractIdentity';
 import {TransferJournal} from './journal';
 import {fetchMainnetEurcRegistry} from './cctpxRegistry';
 import {inspectCanonicalCctpxIntent} from './cctpxCanonicalIntent';
@@ -17,8 +18,9 @@ export async function inspectJournalEurcEvidence(id:string,provider:EIP1193Provi
  if(!chainId)throw new Error('Source chain mapping not verified');
  const registry=await fetchMainnetEurcRegistry(source,destination);
  const client=createPublicClient({transport:custom(readOnlyRecoveryProvider(provider))});
+ const identity=await verifyCctpxContractIdentity(client,source);
  const evidence=await inspectCanonicalCctpxIntent(client,{hash:record.sourceTx as Hex,chainId,environment:'mainnet',intent:{wallet:saved.review.wallet,recipient:saved.review.recipient,amount:saved.review.amount,source,destination},registry,transmitter:documentedMainnetContracts(source).messageTransmitter});
- return {id,sourceTx:evidence.sourceTx,blockHash:evidence.blockHash,intentMatched:true,registryMatched:true,retryAuthorized:false as const};
+ return {id,sourceTx:evidence.sourceTx,blockHash:evidence.blockHash,intentMatched:true,registryMatched:true,identity,nativeFeePolicy:evidence.nativeFeePolicy,retryAuthorized:false as const};
  });
 }
-// Does not authorize retry: proxy identity and destination verification pending.
+// Does not authorize retry: destination verification and SDK binding remain mandatory.
