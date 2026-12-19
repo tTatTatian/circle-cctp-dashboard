@@ -27,6 +27,10 @@ export async function inspectAndPollCctpx(source:PublicClient,destination:Public
  for(const [chain,domain] of [[result.source.chain,saved.route.source],[result.destination.chain,saved.route.destination]] as const){
  if(chain.type!=='evm'||chain.isTestnet!==false||chain.chainId!==chainId(domain)||chain.cctp?.domain!==domain)throw Error('SDK network identity mismatch');
  }
+ const expectedChainId=(domain:number)=>domain===0?1:8453;
+ for(const [chain,domain] of [[result.source.chain,saved.route.source],[result.destination.chain,saved.route.destination]] as const){
+ if(chain.type!=='evm'||chain.isTestnet!==false||chain.chainId!==expectedChainId(domain))throw Error('SDK network mismatch');
+ }
  const attested=await lookupCctpxAttestation(saved.route.source,record.sourceTx as Input['sourceTx']);
  if(!attested)return {decision:'await-attestation' as const};
  const input:Input={sourceTx:record.sourceTx as Input['sourceTx'],message:attested.message,attestation:attested.attestation,intent:{wallet:saved.review.wallet,recipient:saved.review.recipient,amount:saved.review.amount,source:saved.route.source,destination:saved.route.destination}};
