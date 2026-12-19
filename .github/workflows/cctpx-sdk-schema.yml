@@ -18,3 +18,7 @@ jobs:
           node -p "JSON.stringify(require('./node_modules/@circle-fin/bridge-kit/package.json').version)"
           grep -R -n -E 'type (BridgeResult|CCTPXBridgeResult|CCTPxBridgeResult|BridgeResultBase)|interface (BridgeResult|CCTPXBridgeResult|CCTPxBridgeResult|BridgeResultBase)|retry\(' node_modules/@circle-fin --include='*.d.ts' --include='*.d.mts' | cut -c1-1500 | head -n 180
           find node_modules/@circle-fin -name '*.d.ts' -o -name '*.d.mts' | head -n 80
+          sed -n '10935,11065p' node_modules/@circle-fin/bridge-kit/index.d.ts
+          sed -n '6565,6695p' node_modules/@circle-fin/provider-cctpx/index.d.ts
+          npm audit --omit=dev --json > /tmp/audit.json || true
+          node -e 'const a=require("/tmp/audit.json"); console.log(JSON.stringify({metadata:a.metadata,vulnerabilities:a.vulnerabilities}))'
