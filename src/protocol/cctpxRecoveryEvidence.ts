@@ -20,7 +20,7 @@ export async function inspectJournalEurcEvidence(id:string,provider:EIP1193Provi
  const client=createPublicClient({transport:custom(readOnlyRecoveryProvider(provider))});
  const identity=await verifyCctpxContractIdentity(client,source);
  const evidence=await inspectCanonicalCctpxIntent(client,{hash:record.sourceTx as Hex,chainId,environment:'mainnet',intent:{wallet:saved.review.wallet,recipient:saved.review.recipient,amount:saved.review.amount,source,destination},registry,transmitter:documentedMainnetContracts(source).messageTransmitter});
- return {id,sourceTx:evidence.sourceTx,blockHash:evidence.blockHash,intentMatched:true,registryMatched:true,identity,nativeFeePolicy:evidence.nativeFeePolicy,retryAuthorized:false as const};
+ return {id,sourceTx:evidence.sourceTx,blockHash:evidence.blockHash,messageHash:evidence.messageHash,destinationDomain:destination,destinationVerified:false as const,settlementVerified:false as const,intentMatched:true,registryMatched:true,identity,nativeFeePolicy:evidence.nativeFeePolicy,retryAuthorized:false as const};
  });
 }
 // Does not authorize retry: destination verification and SDK binding remain mandatory.
