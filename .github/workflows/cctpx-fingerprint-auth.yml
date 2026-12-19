@@ -1,0 +1,50 @@
+name: CCTPx fingerprint authentication
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/cctpx-fingerprint-auth.yml'
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          mkdir -p /tmp/cctpx-auth
+          cd /tmp/cctpx-auth
+          npm install --no-save --no-audit --no-fund viem@2.57.5
+          node --input-type=module <<'JS'
+          import {readFileSync} from 'node:fs';
+          import {keccak256} from 'viem';
+          const load=name=>JSON.parse(readFileSync(process.env.GITHUB_WORKSPACE+'/docs/evidence/'+name,'utf8'));
+          const core=load('cctpx-runtime-fingerprints.json');
+          const delegates=load('cctpx-delegate-fingerprints.json');
+          const fee=load('cctpx-fee-fingerprints.json');
+          const records=core.records;
+          if(!Array.isArray(records)||records.length!==2)throw Error('Missing core records');
+          let count=0;
+          async function check(chain,address,hash){
+            const v=await fetch('https://sourcify.dev/server/v2/contract/'+chain+'/'+address+'?fields=runtimeBytecode',{signal:AbortSignal.timeout(20000)}).then(r=>r.json());
+            const code=v.runtimeBytecode?.onchainBytecode;
+            if(v.runtimeMatch!=='exact_match'||!code||keccak256(code).toLowerCase()!==hash.toLowerCase())throw Error('Independent fingerprint mismatch: '+chain+' '+address);
+            count++;
+            console.log(JSON.stringify({chain,address,hash,authenticated:true,executionAuthorized:false}));
+          }
+          for(const row of records){
+            const x=row.record??row;
+            const chain=x.chainId;
+            await check(chain,x.service.implementation,x.service.implementationHash);
+            await check(chain,'0x81D40F21F12A8F0E3252Bccb954D722d4C464B64',x.transmitter.proxyHash);
+            await check(chain,x.transmitter.implementation,x.transmitter.implementationHash);
+            await check(chain,x.managerImplementation,x.managerImplementationHash);
+            for(const d of delegates.records.filter(d=>d.chain===chain&&d.delegate))await check(chain,d.address,d.hash);
+            for(const d of fee.records.filter(d=>d.chain===chain))await check(chain,d.address,d.hash);
+          }
+          if(count!==16)throw Error('Incomplete authentication');
+          JS
