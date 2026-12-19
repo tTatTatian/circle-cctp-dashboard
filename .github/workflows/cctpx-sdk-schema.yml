@@ -1,0 +1,20 @@
+name: CCTPx SDK schema
+on:
+  push:
+    paths:
+      - '.github/workflows/cctpx-sdk-schema.yml'
+  workflow_dispatch:
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --ignore-scripts
+      - name: Inspect installed SDK declarations
+        run: |
+          node -p "JSON.stringify(require('./node_modules/@circle-fin/bridge-kit/package.json').version)"
+          grep -R -n -E 'type (BridgeResult|CCTPXBridgeResult|CCTPxBridgeResult|BridgeResultBase)|interface (BridgeResult|CCTPXBridgeResult|CCTPxBridgeResult|BridgeResultBase)|retry\(' node_modules/@circle-fin --include='*.d.ts' --include='*.d.mts' | cut -c1-1500 | head -n 180
+          find node_modules/@circle-fin -name '*.d.ts' -o -name '*.d.mts' | head -n 80
