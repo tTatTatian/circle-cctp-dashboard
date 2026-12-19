@@ -1,12 +1,13 @@
 import {type PublicClient,type EIP1193Provider} from 'viem';
 import {inspectCctpxForwardEvidence} from './cctpxForwardEvidence';
 import {pollCctpxRetry} from './cctpxPollRetry';
+import {lookupCctpxAttestation} from './cctpxAttestationLookup';
 import {TransferJournal} from './journal';
 import {withRecoveryLock} from './recoveryLock';
 type Input=Parameters<typeof inspectCctpxForwardEvidence>[2];
 type Result=Parameters<typeof pollCctpxRetry>[0];
 // Inspection-only SDK continuation; never authorizes wallet signing or a replacement transfer.
-export async function inspectAndPollCctpx(source:PublicClient,destination:PublicClient,provider:EIP1193Provider,id:string,message:Input['message'],attestation:Input['attestation']){
+export async function inspectAndPollCctpx(source:PublicClient,destination:PublicClient,provider:EIP1193Provider,id:string){
  return withRecoveryLock(async()=>{
  const storage=window.localStorage;
  const record=new TransferJournal(storage,'mainnet').list().find(r=>r.id===id);
@@ -16,7 +17,9 @@ export async function inspectAndPollCctpx(source:PublicClient,destination:Public
  const raw=storage.getItem('circle-mainnet-result:'+id);
  if(!raw)throw Error('Missing SDK recovery result');
  const result=JSON.parse(raw) as Result;
- const input:Input={sourceTx:record.sourceTx as Input['sourceTx'],message,attestation,intent:{wallet:saved.review.wallet,recipient:saved.review.recipient,amount:saved.review.amount,source:saved.route.source,destination:saved.route.destination}};
+ const attested=await lookupCctpxAttestation(saved.route.source,record.sourceTx as Input['sourceTx']);
+ if(!attested)return {decision:'await-attestation' as const};
+ const input:Input={sourceTx:record.sourceTx as Input['sourceTx'],message:attested.message,attestation:attested.attestation,intent:{wallet:saved.review.wallet,recipient:saved.review.recipient,amount:saved.review.amount,source:saved.route.source,destination:saved.route.destination}};
  const evidence=await inspectCctpxForwardEvidence(source,destination,input);
  if(evidence.decision==='inspect-delivery')return {decision:'inspect-delivery' as const,evidence};
  if(!evidence.original.nativeFeePolicy)throw Error('Missing canonical fee evidence');
