@@ -53,3 +53,20 @@ jobs:
                   if call('eth_getBlockByNumber',[tag,False])['hash']!=block['hash']: raise ValueError('Noncanonical block')
               except Exception as e: print(json.dumps(dict(chain=chain,error=str(e),authorization=False)))
           PY
+      - name: Inspect unresolved manager proxy runtime and service source
+        run: |
+          python3 - <<'PY'
+          import json,urllib.request
+          for chain,rpc in [(8453,'https://base-rpc.publicnode.com'),(1,'https://ethereum-rpc.publicnode.com')]:
+              try:
+                  address='0x8c27579e24f9f19d96724e19fc059dacd1469e10'
+                  req=urllib.request.Request(rpc,data=json.dumps(dict(jsonrpc='2.0',id=1,method='eth_getCode',params=[address,'latest'])).encode(),headers={'Content-Type':'application/json'})
+                  with urllib.request.urlopen(req,timeout=12) as res: code=json.load(res)['result']
+                  print(json.dumps(dict(chain=chain,address=address,runtime=code,authorization=False)))
+                  url=f'https://sourcify.dev/server/v2/contract/{chain}/0x0931dC7Af6d6b113C93016a59f3016E3405848Cd?fields=sources'
+                  with urllib.request.urlopen(url,timeout=20) as res: sources=json.load(res).get('sources',{})
+                  for name,source in sources.items():
+                      if 'TokenManager' in name or name.endswith('/CrossChainTokenService.sol'):
+                          print(json.dumps(dict(chain=chain,source=name,content=source,authorization=False)))
+              except Exception as e: print(json.dumps(dict(chain=chain,error=str(e),authorization=False)))
+          PY
