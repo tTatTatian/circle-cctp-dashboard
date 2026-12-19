@@ -1,0 +1,159 @@
+{
+  "runId": 50496812064,
+  "jobId": 155811221899,
+  "authorization": false,
+  "records": [
+    {
+      "chain": 8453,
+      "address": "0x88e0FEE76fE71F467009DFddcfa759dDc6B1a575",
+      "slot": "0x0000000000000000000000003efbd12c6be0f0603f144b86097922230af89157",
+      "blockNumber": "72494504",
+      "blockHash": "0x398c9a89598669fd6af10188c90f8b8015ce8c0c8f1e316063473257b2cc90cf",
+      "hash": "0x20386d36f0d7dae78e38a41102bc18e0c15f9ecb9c5eccee9d1f5a1a899fd56d",
+      "match": "exact_match",
+      "independentBytecodeMatch": true,
+      "compilation": {
+        "language": "Solidity",
+        "compiler": "solc",
+        "compilerVersion": "0.8.24+commit.e11b9ed9",
+        "compilerSettings": {
+          "viaIR": true,
+          "metadata": {
+            "appendCBOR": true,
+            "bytecodeHash": "ipfs",
+            "useLiteralContent": false
+          },
+          "libraries": {},
+          "optimizer": {
+            "runs": 200,
+            "enabled": true
+          },
+          "evmVersion": "cancun",
+          "remappings": [
+            "@openzeppelin/contracts/=node_modules/@openzeppelin/contracts/",
+            "@openzeppelin/contracts-upgradeable/=node_modules/@openzeppelin/contracts-upgradeable/",
+            "solady/=node_modules/solady/src/",
+            "forge-std/=lib/forge-std/src/"
+          ]
+        },
+        "name": "ERC1967Proxy",
+        "fullyQualifiedName": "node_modules/@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol:ERC1967Proxy"
+      },
+      "authorization": false
+    },
+    {
+      "chain": 8453,
+      "address": "0x3efBD12C6BE0F0603f144b86097922230AF89157",
+      "slot": "0x0000000000000000000000003efbd12c6be0f0603f144b86097922230af89157",
+      "blockNumber": "72494504",
+      "blockHash": "0x398c9a89598669fd6af10188c90f8b8015ce8c0c8f1e316063473257b2cc90cf",
+      "hash": "0x51976ffa32ad9ca32f9f72af6cc1081ba029544fb1f57f083f86eae4c756e061",
+      "match": "exact_match",
+      "independentBytecodeMatch": true,
+      "compilation": {
+        "language": "Solidity",
+        "compiler": "solc",
+        "compilerVersion": "0.8.24+commit.e11b9ed9",
+        "compilerSettings": {
+          "viaIR": true,
+          "metadata": {
+            "appendCBOR": true,
+            "bytecodeHash": "ipfs",
+            "useLiteralContent": false
+          },
+          "libraries": {},
+          "optimizer": {
+            "runs": 200,
+            "enabled": true
+          },
+          "evmVersion": "cancun",
+          "remappings": [
+            "@openzeppelin/contracts/=node_modules/@openzeppelin/contracts/",
+            "@openzeppelin/contracts-upgradeable/=node_modules/@openzeppelin/contracts-upgradeable/",
+            "solady/=node_modules/solady/src/",
+            "forge-std/=lib/forge-std/src/"
+          ]
+        },
+        "name": "FeeManager",
+        "fullyQualifiedName": "src/contracts/FeeManager.sol:FeeManager"
+      },
+      "authorization": false
+    },
+    {
+      "chain": 1,
+      "address": "0x88e0FEE76fE71F467009DFddcfa759dDc6B1a575",
+      "slot": "0x0000000000000000000000003efbd12c6be0f0603f144b86097922230af89157",
+      "blockNumber": "26664905",
+      "blockHash": "0x8be139dd6483fbe3551a78d59f0388eafd07856f7d9d24e9a47bea3d24e54fe8",
+      "hash": "0x20386d36f0d7dae78e38a41102bc18e0c15f9ecb9c5eccee9d1f5a1a899fd56d",
+      "match": "exact_match",
+      "independentBytecodeMatch": true,
+      "compilation": {
+        "language": "Solidity",
+        "compiler": "solc",
+        "compilerVersion": "0.8.24+commit.e11b9ed9",
+        "compilerSettings": {
+          "viaIR": true,
+          "metadata": {
+            "appendCBOR": true,
+            "bytecodeHash": "ipfs",
+            "useLiteralContent": false
+          },
+          "libraries": {},
+          "optimizer": {
+            "runs": 200,
+            "enabled": true
+          },
+          "evmVersion": "cancun",
+          "remappings": [
+            "@openzeppelin/contracts/=node_modules/@openzeppelin/contracts/",
+            "@openzeppelin/contracts-upgradeable/=node_modules/@openzeppelin/contracts-upgradeable/",
+            "solady/=node_modules/solady/src/",
+            "forge-std/=lib/forge-std/src/"
+          ]
+        },
+        "name": "ERC1967Proxy",
+        "fullyQualifiedName": "node_modules/@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol:ERC1967Proxy"
+      },
+      "authorization": false
+    },
+    {
+      "chain": 1,
+      "address": "0x3efBD12C6BE0F0603f144b86097922230AF89157",
+      "slot": "0x0000000000000000000000003efbd12c6be0f0603f144b86097922230af89157",
+      "blockNumber": "26664905",
+      "blockHash": "0x8be139dd6483fbe3551a78d59f0388eafd07856f7d9d24e9a47bea3d24e54fe8",
+      "hash": "0x3630cd71e56d1d9b46384bfc82920029f437c3cab556682606d9dd80b0b36729",
+      "match": "exact_match",
+      "independentBytecodeMatch": true,
+      "compilation": {
+        "language": "Solidity",
+        "compiler": "solc",
+        "compilerVersion": "0.8.24+commit.e11b9ed9",
+        "compilerSettings": {
+          "viaIR": true,
+          "metadata": {
+            "appendCBOR": true,
+            "bytecodeHash": "ipfs",
+            "useLiteralContent": false
+          },
+          "libraries": {},
+          "optimizer": {
+            "runs": 200,
+            "enabled": true
+          },
+          "evmVersion": "cancun",
+          "remappings": [
+            "@openzeppelin/contracts/=node_modules/@openzeppelin/contracts/",
+            "@openzeppelin/contracts-upgradeable/=node_modules/@openzeppelin/contracts-upgradeable/",
+            "solady/=node_modules/solady/src/",
+            "forge-std/=lib/forge-std/src/"
+          ]
+        },
+        "name": "FeeManager",
+        "fullyQualifiedName": "src/contracts/FeeManager.sol:FeeManager"
+      },
+      "authorization": false
+    }
+  ]
+}
