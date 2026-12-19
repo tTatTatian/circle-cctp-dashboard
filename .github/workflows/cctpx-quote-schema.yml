@@ -1,0 +1,32 @@
+name: CCTPx signed quote schema
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/cctpx-quote-schema.yml'
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          python - <<'PY'
+          import json, urllib.request
+          for address in ['0x3efbd12c6be0f0603f144b86097922230af89157','0xa2759fd6826cbeecee a32b76006d55f5dec9cae9'.replace(' ',''),'0x0931dc7af6d6b113c93016a59f3016e3405848cd']:
+              url=f'https://sourcify.dev/server/v2/contract/8453/{address}?fields=sources,compilation,runtimeBytecode'
+              with urllib.request.urlopen(url,timeout=30) as response:
+                  data=json.load(response)
+              if data.get('runtimeMatch')!='exact_match':
+                  raise RuntimeError('Unverified source '+address)
+              sources=data['sources']
+              selected=0
+              for name,entry in sources.items():
+                  content=entry['content']
+                  if '/openzeppelin/' in name or '/solady/' in name: continue
+                  if any(term in content for term in ['signedQuote','feeExecuted','FeeClaim','FeeQuote']):
+                      print(json.dumps(dict(address=address,source=name,content=content,authorization=False)))
+                      selected+=1
+              if not selected: raise RuntimeError('No fee schema evidence '+address)
+          PY
