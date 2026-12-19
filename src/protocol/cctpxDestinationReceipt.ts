@@ -14,3 +14,21 @@ export async function inspectCctpxDestinationReceipt(client:PublicClient,input:{
  if((await client.getBlock({blockNumber:receipt.blockNumber})).hash!==receipt.blockHash)throw new Error('Destination canonical block changed');
  return {destinationTx:receipt.transactionHash,blockHash:receipt.blockHash,chainId:input.chainId,receiptFinalized:true as const,messageMatched:false as const,settlementVerified:false as const,retryAuthorized:false as const};
 }
+
+ // Independently configured read-only clients for the same destination chain.
+ // Missing receipts and RPC failures are inconclusive, never proof of absence.
+ export async function inspectCctpxDestinationWithFallback(clients:readonly PublicClient[],input:{hash:Hex;chainId:number}){
+ if(!/^0x[0-9a-fA-F]{64}$/.test(input.hash))throw new Error('Invalid destination hash');
+ if(!Number.isSafeInteger(input.chainId)||input.chainId<=0)throw new Error('Invalid destination chain');
+ if(!clients.length)throw new Error('No destination RPC configured');
+ const observations:Awaited<ReturnType<typeof inspectCctpxDestinationReceipt>>[]=[];
+ let unresolved=0;
+ for(const client of clients){
+ try{observations.push(await inspectCctpxDestinationReceipt(client,input));}
+ catch{unresolved++;}
+ }
+ const first=observations[0];
+ if(!first)throw new Error('Destination receipt unresolved across configured RPCs');
+ if(observations.some(o=>o.blockHash!==first.blockHash||o.destinationTx.toLowerCase()!==first.destinationTx.toLowerCase()))throw new Error('Conflicting destination receipt observations');
+ return {...first,successfulObservations:observations.length,unresolvedObservations:unresolved,settlementVerified:false as const,retryAuthorized:false as const};
+ }
