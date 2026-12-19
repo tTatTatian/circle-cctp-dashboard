@@ -13,10 +13,10 @@ export async function verifyCctpxContractIdentity(client:PublicClient,domain:num
  const service=getAddress(cctpxServiceAddresses.mainnet);
  const transmitter=documentedMainnetContracts(domain).messageTransmitter;
  const manager=getAddress('0x8c27579e24f9f19d96724e19fc059dacd1469e10');
- const s=await verifyProxy(client,expected.chainId,service,expected.service);
- const t=await verifyProxy(client,expected.chainId,transmitter,expected.transmitter);
  const block=await client.getBlock({blockTag:'latest'});
  const blockNumber=block.number;
+ const s=await verifyProxy(client,expected.chainId,service,expected.service,blockNumber);
+ const t=await verifyProxy(client,expected.chainId,transmitter,expected.transmitter,blockNumber);
  const resolved=await client.readContract({address:service,abi:parseAbi(['function resolveTokenManager(bytes32) view returns (address)']),functionName:'resolveTokenManager',args:[mainnetEurcTokenId],blockNumber});
  if(getAddress(resolved)!==manager)throw new Error('Unexpected token manager');
  const implementation=await client.readContract({address:manager,abi:parseAbi(['function implementation() view returns (address)']),functionName:'implementation',blockNumber});
