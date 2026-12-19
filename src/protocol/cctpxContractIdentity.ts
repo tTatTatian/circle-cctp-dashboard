@@ -105,3 +105,15 @@ export async function verifyCctpxContractIdentity(client:PublicClient,domain:num
  if((await client.getBlock({blockNumber})).hash!==block.hash||s.blockHash!==block.hash||t.blockHash!==block.hash||fee.blockHash!==block.hash)throw new Error('Contract identity observations not at same canonical block');
  return {domain,blockNumber,blockHash:block.hash,identityVerified:true as const};
 }
+
+export async function verifyCctpxDestinationTransmitter(client:PublicClient,domain:number,blockNumber:bigint){
+ const expected=authenticated[domain];
+ if(!expected)throw new Error('No authenticated destination transmitter fingerprint');
+ const transmitter=getAddress(documentedMainnetContracts(domain).messageTransmitter.toLowerCase());
+ const block=await client.getBlock({blockNumber});
+ const finalized=await client.getBlock({blockTag:'finalized'});
+ if(finalized.number===null||blockNumber>finalized.number)throw new Error('Destination identity block not finalized');
+ const evidence=await verifyProxy(client,expected.chainId,transmitter,expected.transmitter,blockNumber);
+ if(evidence.blockHash!==block.hash||(await client.getBlock({blockNumber})).hash!==block.hash)throw new Error('Destination identity block mismatch');
+ return {domain,chainId:expected.chainId,transmitter,blockNumber,blockHash:block.hash,identityVerified:true as const,settlementVerified:false as const};
+}
