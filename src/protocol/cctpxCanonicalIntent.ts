@@ -1,4 +1,5 @@
 import {getAddress,parseAbiItem,toEventSelector,type PublicClient,type Hex,type Address} from 'viem';
+import {decodeCctpxSignedQuote} from './cctpxSignedQuote';
 import {decodeCctpxDirectTransfer} from './cctpxDecoder';
 import {matchEurcIntent,type EurcIntent} from './cctpxIntentBinding';
 const messageTopic=toEventSelector(parseAbiItem('event MessageSent(bytes message)'));
@@ -14,9 +15,10 @@ export async function inspectCanonicalCctpxIntent(client:PublicClient,input:{has
  if(code!==undefined&&code!=='0x')throw new Error('Contract-mediated source requires separate authorization');
  const decoded=decodeCctpxDirectTransfer(tx,input.environment,input.intent.source);
  if(!matchEurcIntent(input.intent,decoded,input.registry))throw new Error('EURC intent mismatch');
+ const quote=decoded.signedQuote==='0x'?null:decodeCctpxSignedQuote(decoded.signedQuote);
  const messages=receipt.logs.filter(l=>getAddress(l.address)===getAddress(input.transmitter)&&l.topics[0]===messageTopic);
  if(messages.length!==1)throw new Error('Expected unique CCTP source message');
- return {sourceTx:input.hash,blockHash:receipt.blockHash,decoded,messageLog:messages[0],retryAuthorized:false as const};
+ return {sourceTx:input.hash,blockHash:receipt.blockHash,decoded,quote,messageLog:messages[0],retryAuthorized:false as const};
 }
 // Candidate only: chain/domain mapping, registry, transmitter and proxy identity
 // must be independently verified before recovery authorization.
