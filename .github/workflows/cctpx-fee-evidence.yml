@@ -1,0 +1,38 @@
+name: CCTPx fee dependency evidence
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/cctpx-fee-evidence.yml'
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          npm install --no-save --no-audit --no-fund viem@2.57.5
+          node --input-type=module <<'JS'
+          import {createPublicClient,http,keccak256,getAddress} from 'viem';
+          const fee=getAddress('0x88e0fee76fe71f467009dfddcfa759ddc6b1a575');
+          for(const [chain,rpc] of [[8453,'https://base-rpc.publicnode.com'],[1,'https://ethereum-rpc.publicnode.com']]){
+            const c=createPublicClient({transport:http(rpc)});
+            if(await c.getChainId()!==chain)throw Error('Chain mismatch');
+            const b=await c.getBlock({blockTag:'latest'}),blockNumber=b.number;
+            const slot=await c.getStorageAt({address:fee,blockNumber,slot:'0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc'});
+            const addresses=[fee];
+            if(slot&&BigInt(slot)!==0n){if(!/^0x0{24}[0-9a-f]{40}$/i.test(slot))throw Error('Invalid implementation slot');addresses.push(getAddress('0x'+slot.slice(-40)))}
+            for(const address of addresses){
+              const code=await c.getBytecode({address,blockNumber});
+              if(!code||code==='0x')throw Error('Missing fee dependency code');
+              const v=await fetch('https://sourcify.dev/server/v2/contract/'+chain+'/'+address+'?fields=compilation,runtimeBytecode',{signal:AbortSignal.timeout(20000)}).then(r=>r.json());
+              const independent=v.runtimeBytecode?.onchainBytecode;
+              console.log(JSON.stringify({chain,address,slot,blockNumber:String(blockNumber),blockHash:b.hash,hash:keccak256(code),match:v.runtimeMatch,independentBytecodeMatch:typeof independent==='string'&&independent.toLowerCase()===code.toLowerCase(),compilation:v.compilation,authorization:false}));
+            }
+            if((await c.getBlock({blockNumber})).hash!==b.hash)throw Error('Reorg');
+          }
+          JS
