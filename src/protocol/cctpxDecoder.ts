@@ -4,10 +4,10 @@ export const cctpxTransferAbi=parseAbi(['function crossChainTransfer(bytes32 tok
 export function decodeCctpxDirectTransfer(tx:{from:string;to:string|null;input:Hex},environment:keyof typeof cctpxServiceAddresses,source:number){
  if(!tx.to||getAddress(tx.to)!==getAddress(cctpxServiceAddresses[environment]))throw new Error('Unexpected CCTPx service');
  const {args}=decodeFunctionData({abi:cctpxTransferAbi,data:tx.input});
- const [tokenId,amount,destination,destinationAddress,caller,,claim,autoHook,hook]=args;
+ const [tokenId,amount,destination,destinationAddress,caller,minFinalityThreshold,claim,autoHook,hook]=args;
  if(!/^0x[0-9a-fA-F]{40}$/.test(destinationAddress)&&!/^0x0{24}[0-9a-fA-F]{40}$/.test(destinationAddress))throw new Error('Invalid EVM recipient');
  if(caller!=='0x'+'0'.repeat(64)||autoHook||hook!=='0x'||getAddress(claim.refundAddress)!==getAddress(tx.from))throw new Error('Unsupported transfer options');
- return {sender:getAddress(tx.from),recipient:getAddress('0x'+destinationAddress.slice(-40)),amount,source,destination,tokenId};
+ return {sender:getAddress(tx.from),recipient:getAddress('0x'+destinationAddress.slice(-40)),amount,source,destination,tokenId,minFinalityThreshold,signedQuote:claim.signedQuote};
 }
 // SDK ABI evidence from CI run 49562234251. Direct calls only;
 // canonical receipt, registry and deployed code verification remain mandatory.
