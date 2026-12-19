@@ -70,3 +70,32 @@ jobs:
                           print(json.dumps(dict(chain=chain,source=name,content=source,authorization=False)))
               except Exception as e: print(json.dumps(dict(chain=chain,error=str(e),authorization=False)))
           PY
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Reproduce manager proxy runtime
+        run: |
+          npm install --no-save --no-audit --no-fund solc@0.8.28
+          node --input-type=module <<'JS'
+          import solc from 'solc';
+          const service='431871229103b780868f8c6bb820cd16ecf942bc';
+          for(const [chain,rpc] of [[8453,'https://base-rpc.publicnode.com'],[1,'https://ethereum-rpc.publicnode.com']]){
+            try{
+              const response=await fetch('https://sourcify.dev/server/v2/contract/'+chain+'/0x'+service+'?fields=all',{signal:AbortSignal.timeout(20000)});
+              // Use the independently exact-matched implementation compilation, not proxy metadata.
+              const verified=await fetch('https://sourcify.dev/server/v2/contract/'+chain+'/0x0931dC7Af6d6b113C93016a59f3016E3405848Cd?fields=sources,compilation',{signal:AbortSignal.timeout(20000)}).then(r=>r.json());
+              if(verified.runtimeMatch!=='exact_match')throw Error('Missing exact implementation match');
+              const settings={...verified.compilation.compilerSettings,outputSelection:{'*':{'*':['evm.deployedBytecode']}}};
+              const output=JSON.parse(solc.compile(JSON.stringify({language:'Solidity',sources:verified.sources,settings})));
+              const artifact=output.contracts?.['src/proxies/TokenManagerProxy.sol']?.TokenManagerProxy?.evm?.deployedBytecode;
+              if(!artifact)throw Error(JSON.stringify(output.errors?.filter(e=>e.severity==='error')).slice(0,2000));
+              let runtime=artifact.object;
+              const refs=Object.values(artifact.immutableReferences).flat();
+              if(!refs.length||refs.some(r=>r.length!==32))throw Error('Unexpected immutable layout');
+              for(const ref of refs)runtime=runtime.slice(0,ref.start*2)+service.padStart(64,'0')+runtime.slice((ref.start+ref.length)*2);
+              const observed=await fetch(rpc,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'eth_getCode',params:['0x8c27579e24f9f19d96724e19fc059dacd1469e10','latest']}),signal:AbortSignal.timeout(15000)}).then(r=>r.json());
+              const strip=h=>h.slice(0,-(parseInt(h.slice(-4),16)+2)*2);
+              console.log(JSON.stringify({chain,exact:observed.result?.toLowerCase()==='0x'+runtime.toLowerCase(),executableMatch:strip(observed.result.slice(2))===strip(runtime),authorization:false}));
+            }catch(e){console.log(JSON.stringify({chain,error:String(e),authorization:false}));}
+          }
+          JS
