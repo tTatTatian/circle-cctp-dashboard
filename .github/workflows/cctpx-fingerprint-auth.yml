@@ -28,11 +28,16 @@ jobs:
           const fee=load('cctpx-fee-fingerprints.json');
           const records=core.records;
           if(!Array.isArray(records)||records.length!==2)throw Error('Missing core records');
-          let count=0;
+          let count=0; const failures=[];
           async function check(chain,address,hash){
             const v=await fetch('https://sourcify.dev/server/v2/contract/'+chain+'/'+address+'?fields=runtimeBytecode',{signal:AbortSignal.timeout(20000)}).then(r=>r.json());
             const code=v.runtimeBytecode?.onchainBytecode;
-            if(v.runtimeMatch!=='exact_match'||!code||keccak256(code).toLowerCase()!==hash.toLowerCase())throw Error('Independent fingerprint mismatch: '+chain+' '+address);
+            const observedHash=typeof code==='string'&&/^0x[0-9a-f]+$/i.test(code)?keccak256(code):null;
+            if(v.runtimeMatch!=='exact_match'||observedHash?.toLowerCase()!==hash.toLowerCase()){
+              failures.push({chain,address});
+              console.log(JSON.stringify({chain,address,expectedHash:hash,observedHash,runtimeMatch:v.runtimeMatch,fields:Object.keys(v),authenticated:false,executionAuthorized:false}));
+              return;
+            }
             count++;
             console.log(JSON.stringify({chain,address,hash,authenticated:true,executionAuthorized:false}));
           }
@@ -46,5 +51,5 @@ jobs:
             for(const d of delegates.records.filter(d=>d.chain===chain&&d.delegate))await check(chain,d.address,d.hash);
             for(const d of fee.records.filter(d=>d.chain===chain))await check(chain,d.address,d.hash);
           }
-          if(count!==16)throw Error('Incomplete authentication');
+          if(count!==16||failures.length)throw Error('Incomplete authentication: '+JSON.stringify(failures));
           JS
