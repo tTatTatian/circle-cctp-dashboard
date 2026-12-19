@@ -1,0 +1,34 @@
+name: CCTPx live identity gate
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/cctpx-live-identity.yml'
+      - 'src/protocol/cctpxContractIdentity.ts'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - run: |
+          cat > .ci-live-identity.ts <<'TS'
+          import {createPublicClient,http,fallback} from 'viem';
+          import {verifyCctpxContractIdentity} from './src/protocol/cctpxContractIdentity';
+          async function main(){
+            for(const [domain,urls] of [[6,['https://mainnet.base.org','https://base-rpc.publicnode.com']],[0,['https://ethereum-rpc.publicnode.com','https://eth.drpc.org']]] as const){
+              const client=createPublicClient({transport:fallback(urls.map(url=>http(url,{timeout:15000,retryCount:1})))});
+              const result=await verifyCctpxContractIdentity(client,domain);
+              if(!result.identityVerified||!result.blockHash)throw Error('Missing canonical identity evidence');
+              console.log(JSON.stringify({...result,blockNumber:String(result.blockNumber),executionAuthorized:false}));
+            }
+          }
+          main().catch(error=>{console.error(error);process.exitCode=1;});
+          TS
+          npx --no-install tsx .ci-live-identity.ts
