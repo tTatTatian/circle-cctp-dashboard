@@ -14,6 +14,7 @@ export async function inspectAndPollCctpx(source:PublicClient,destination:Public
  if(!record?.sourceTx||!/^0x[0-9a-fA-F]{64}$/.test(record.sourceTx)||record.destinationTx||!['submitted','recovery-required'].includes(record.state))throw Error('No eligible journal recovery');
  const saved=JSON.parse(storage.getItem('circle-mainnet-intent:'+id)??'null');
  if(saved?.route?.asset!=='EURC'||saved.route.protocol!=='CCTPX')throw Error('Invalid recovery route');
+ if(![0,6].includes(saved.route.source)||![0,6].includes(saved.route.destination)||saved.route.source===saved.route.destination||!['FAST','SLOW'].includes(saved.route.speed))throw Error('Unsupported saved recovery route');
  const raw=storage.getItem('circle-mainnet-result:'+id);
  if(!raw)throw Error('Missing SDK recovery result');
  const result=JSON.parse(raw) as Result;
@@ -23,6 +24,7 @@ export async function inspectAndPollCctpx(source:PublicClient,destination:Public
  const evidence=await inspectCctpxForwardEvidence(source,destination,input);
  if(evidence.decision==='inspect-delivery')return {decision:'inspect-delivery' as const,evidence};
  if(!evidence.original.nativeFeePolicy)throw Error('Missing canonical fee evidence');
+ if(evidence.original.nativeFeePolicy.preFinalityRequested!==(saved.route.speed==='FAST'))throw Error('Original transfer speed mismatch');
  const polled=await pollCctpxRetry(result,provider,input.intent.wallet,input.sourceTx);
  storage.setItem('circle-mainnet-result:'+id,JSON.stringify(polled,(_k,v)=>typeof v==='bigint'?v.toString():v));
  return {decision:'polled' as const,evidence,result:polled};
