@@ -22,7 +22,7 @@ export class TransferJournal {
   if(record[side]&&record[side]!==hash)throw new Error('Conflicting transaction evidence');
   const updated={...record,[side]:hash};this.storage.setItem(this.key,JSON.stringify(records.map(r=>r.id===id?updated:r)));return updated;
  }
- outstanding(){return this.list().filter(r=>['authorized','submitted','recovery-required'].includes(r.state));}
+ outstanding(){return this.list().filter(r=>['authorized','submitted','recovery-required'].includes(r.state)||(this.key==='circle-cctp-mainnet-journal-v1'&&r.state==='delivered'));}
 }
 // Local journal is not on-chain evidence or a cross-tab execution lock.
 // Never use it alone to authorize a new burn or retry.
