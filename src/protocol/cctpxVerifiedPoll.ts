@@ -18,6 +18,8 @@ export async function inspectAndPollCctpx(source:PublicClient,destination:Public
  const raw=storage.getItem('circle-mainnet-result:'+id);
  if(!raw)throw Error('Missing SDK recovery result');
  const result=JSON.parse(raw) as Result;
+ if(result.token?.toLowerCase()!=='0x6ca9e29fa53becc29becaf4a90b9ca7a995ad4d2234880da13ca38c657fb241c')throw Error('SDK EURC token ID mismatch');
+ if(!Array.isArray(result.steps)||result.state!=='error')throw Error('Invalid persisted SDK recovery result');
  const attested=await lookupCctpxAttestation(saved.route.source,record.sourceTx as Input['sourceTx']);
  if(!attested)return {decision:'await-attestation' as const};
  const input:Input={sourceTx:record.sourceTx as Input['sourceTx'],message:attested.message,attestation:attested.attestation,intent:{wallet:saved.review.wallet,recipient:saved.review.recipient,amount:saved.review.amount,source:saved.route.source,destination:saved.route.destination}};
