@@ -120,3 +120,21 @@ jobs:
             }catch(e){console.log(JSON.stringify({chain,error:String(e),authorization:false}));}
           }
           JS
+      - name: Collect full runtime fingerprints
+        run: |
+          npm install --no-save --no-audit --no-fund viem@2.57.5
+          node --input-type=module <<'JS'
+          import {createPublicClient,http,keccak256,getAddress,parseAbi} from 'viem';
+          for(const [chain,rpc] of [[8453,'https://base-rpc.publicnode.com'],[1,'https://ethereum-rpc.publicnode.com']]){
+            const c=createPublicClient({transport:http(rpc)});
+            if(await c.getChainId()!==chain)throw Error('Chain mismatch');
+            const b=await c.getBlock({blockTag:'latest'}),blockNumber=b.number;
+            const service=getAddress('0x431871229103b780868f8c6bb820cd16ecf942bc'),transmitter=getAddress('0x81d40f21f12a8f0e3252bccb954d722d4c464b64'),manager=getAddress('0x8c27579e24f9f19d96724e19fc059dacd1469e10');
+            const hash=async address=>{const code=await c.getBytecode({address,blockNumber});if(!code||code==='0x')throw Error('Missing code');return keccak256(code)};
+            const proxy=async address=>{const slot=await c.getStorageAt({address,blockNumber,slot:'0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc'});const implementation=getAddress('0x'+slot.slice(-40));return {implementation,proxyHash:await hash(address),implementationHash:await hash(implementation)}};
+            const managerImplementation=await c.readContract({address:manager,abi:parseAbi(['function implementation() view returns (address)']),functionName:'implementation',blockNumber});
+            const record={chainId:chain,service:await proxy(service),transmitter:await proxy(transmitter),managerHash:await hash(manager),managerImplementation,managerImplementationHash:await hash(managerImplementation)};
+            if((await c.getBlock({blockNumber})).hash!==b.hash)throw Error('Reorg');
+            console.log(JSON.stringify({type:'CCTPX_FINGERPRINT_CANDIDATE',blockNumber:String(blockNumber),blockHash:b.hash,record,authorization:false}));
+          }
+          JS
