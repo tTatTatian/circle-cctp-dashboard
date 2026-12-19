@@ -6,7 +6,7 @@ export function readOnlyRecoveryProvider(provider:EIP1193Provider):EIP1193Provid
  return Object.freeze({
  request:(args:{method:string;params?:unknown})=>{
  if(!recoveryRpcAllowed(args.method))throw new Error('Recovery RPC prohibited: '+args.method);
- return Reflect.apply(target.request,target,[args]);
+ return Reflect.apply(target.request,target,[args.method==='eth_requestAccounts'?{method:'eth_accounts'}:args]);
  }
  }) as EIP1193Provider;
 }
