@@ -1,4 +1,4 @@
-import {getAddress,parseAbiItem,toEventSelector,type PublicClient,type Hex,type Address} from 'viem';
+import {getAddress,parseAbiItem,toEventSelector,decodeAbiParameters,keccak256,type PublicClient,type Hex,type Address} from 'viem';
 import {inspectCctpxNativeFeePolicy} from './cctpxFeePolicy';
 import {decodeCctpxSignedQuote} from './cctpxSignedQuote';
 import {decodeCctpxDirectTransfer} from './cctpxDecoder';
@@ -21,7 +21,9 @@ export async function inspectCanonicalCctpxIntent(client:PublicClient,input:{has
  if(!nativeFeePolicy&&decoded.minFinalityThreshold<2000)throw new Error('Missing pre-finality quote');
  const messages=receipt.logs.filter(l=>getAddress(l.address)===getAddress(input.transmitter)&&l.topics[0]===messageTopic);
  if(messages.length!==1)throw new Error('Expected unique CCTP source message');
- return {sourceTx:input.hash,blockHash:receipt.blockHash,decoded,quote,nativeFeePolicy,messageLog:messages[0],retryAuthorized:false as const};
+ const [message]=decodeAbiParameters([{type:'bytes'}],messages[0].data);
+ if(message.length<298)throw new Error('Incomplete CCTP message header');
+ return {sourceTx:input.hash,blockHash:receipt.blockHash,decoded,quote,nativeFeePolicy,messageHash:keccak256(message),messageLog:messages[0],retryAuthorized:false as const};
 }
 // Candidate only: chain/domain mapping, registry, transmitter and proxy identity
 // must be independently verified before recovery authorization.
