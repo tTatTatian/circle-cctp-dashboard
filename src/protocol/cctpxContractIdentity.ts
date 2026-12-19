@@ -4,7 +4,7 @@ import {cctpxServiceAddresses} from './cctpxDecoder';
 import {documentedMainnetContracts} from './trustedContracts';
 import {mainnetEurcTokenId} from './cctpxRegistry';
 type Fingerprint={implementation:Address;proxyHash:Hex;implementationHash:Hex};
-type RouteIdentity={chainId:number;service:Fingerprint;transmitter:Fingerprint;managerHash:Hex;managerImplementation:Address;managerImplementationHash:Hex};
+type RouteIdentity={chainId:number;service:Fingerprint;transmitter:Fingerprint;managerHash:Hex;managerImplementation:Address;managerImplementationHash:Hex;fee:Fingerprint;delegates:readonly {address:Address;hash:Hex}[]};
 // Populate only after independent deployment provenance review.
 const authenticated:Readonly<Partial<Record<number,RouteIdentity>>>=Object.freeze({});
 export async function verifyCctpxContractIdentity(client:PublicClient,domain:number){
@@ -17,6 +17,12 @@ export async function verifyCctpxContractIdentity(client:PublicClient,domain:num
  const blockNumber=block.number;
  const s=await verifyProxy(client,expected.chainId,service,expected.service,blockNumber);
  const t=await verifyProxy(client,expected.chainId,transmitter,expected.transmitter,blockNumber);
+ const fee=await verifyProxy(client,expected.chainId,getAddress('0x88e0fee76fe71f467009dfddcfa759ddc6b1a575'),expected.fee,blockNumber);
+ if(expected.delegates.length!==2||new Set(expected.delegates.map(d=>getAddress(d.address))).size!==2)throw new Error('Incomplete delegate fingerprints');
+ for(const d of expected.delegates){
+ const code=await client.getBytecode({address:d.address,blockNumber});
+ if(!code||code==='0x'||keccak256(code).toLowerCase()!==d.hash.toLowerCase())throw new Error('Unexpected delegate fingerprint');
+ }
  const resolved=await client.readContract({address:service,abi:parseAbi(['function resolveTokenManager(bytes32) view returns (address)']),functionName:'resolveTokenManager',args:[mainnetEurcTokenId],blockNumber});
  if(getAddress(resolved)!==manager)throw new Error('Unexpected token manager');
  const implementation=await client.readContract({address:manager,abi:parseAbi(['function implementation() view returns (address)']),functionName:'implementation',blockNumber});
@@ -33,6 +39,6 @@ export async function verifyCctpxContractIdentity(client:PublicClient,domain:num
  const code=await client.getBytecode({address,blockNumber});
  if(!code||code==='0x'||keccak256(code).toLowerCase()!==hash.toLowerCase())throw new Error('Unexpected manager fingerprint');
  }
- if((await client.getBlock({blockNumber})).hash!==block.hash||s.blockHash!==block.hash||t.blockHash!==block.hash)throw new Error('Contract identity observations not at same canonical block');
+ if((await client.getBlock({blockNumber})).hash!==block.hash||s.blockHash!==block.hash||t.blockHash!==block.hash||fee.blockHash!==block.hash)throw new Error('Contract identity observations not at same canonical block');
  return {domain,blockNumber,blockHash:block.hash,identityVerified:true as const};
 }
