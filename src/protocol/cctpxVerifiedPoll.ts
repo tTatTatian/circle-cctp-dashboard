@@ -1,4 +1,4 @@
-import {type PublicClient,type EIP1193Provider} from 'viem';
+import {getAddress,parseUnits,type PublicClient,type EIP1193Provider} from 'viem';
 import {inspectCctpxForwardEvidence} from './cctpxForwardEvidence';
 import {pollCctpxRetry} from './cctpxPollRetry';
 import {lookupCctpxAttestation} from './cctpxAttestationLookup';
@@ -20,6 +20,9 @@ export async function inspectAndPollCctpx(source:PublicClient,destination:Public
  const result=JSON.parse(raw) as Result;
  if(result.token?.toLowerCase()!=='0x6ca9e29fa53becc29becaf4a90b9ca7a995ad4d2234880da13ca38c657fb241c')throw Error('SDK EURC token ID mismatch');
  if(!Array.isArray(result.steps)||result.state!=='error')throw Error('Invalid persisted SDK recovery result');
+ if(typeof result.amount!=='string'||!/^\d+(\.\d{1,6})?$/.test(result.amount)||parseUnits(result.amount,6)!==parseUnits(saved.review.amount,6))throw Error('SDK amount mismatch');
+ if(getAddress(result.source.address)!==getAddress(saved.review.wallet)||getAddress(result.destination.recipientAddress??result.destination.address)!==getAddress(saved.review.recipient))throw Error('SDK wallet or recipient mismatch');
+ if(result.config?.transferSpeed!==saved.route.speed)throw Error('SDK speed mismatch');
  const attested=await lookupCctpxAttestation(saved.route.source,record.sourceTx as Input['sourceTx']);
  if(!attested)return {decision:'await-attestation' as const};
  const input:Input={sourceTx:record.sourceTx as Input['sourceTx'],message:attested.message,attestation:attested.attestation,intent:{wallet:saved.review.wallet,recipient:saved.review.recipient,amount:saved.review.amount,source:saved.route.source,destination:saved.route.destination}};
