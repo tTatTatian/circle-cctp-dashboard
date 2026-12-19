@@ -26,3 +26,30 @@ jobs:
                   except Exception as e:
                       print(json.dumps(dict(chain=chain,address=address,url=url,error=str(e),authorization=False)))
           PY
+      - name: Discover live implementations and alternate explorer evidence
+        run: |
+          python3 - <<'PY'
+          import json, urllib.request
+          def request(url,payload=None):
+              req=urllib.request.Request(url,data=json.dumps(payload).encode() if payload else None,headers={'Content-Type':'application/json','User-Agent':'CCTPx-provenance/1.0'})
+              with urllib.request.urlopen(req,timeout=12) as res: return json.load(res)
+          slot='0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc'
+          for chain,rpc,explorer in [(8453,'https://base-rpc.publicnode.com','https://base.blockscout.com'),(1,'https://ethereum-rpc.publicnode.com','https://eth.blockscout.com')]:
+              def call(method,params):
+                  return request(rpc,dict(jsonrpc='2.0',id=1,method=method,params=params))['result']
+              try:
+                  block=call('eth_getBlockByNumber',['latest',False])
+                  tag=block['number']
+                  manager='0x8c27579e24f9f19d96724e19fc059dacd1469e10'
+                  transmitter='0x81D40F21F12A8F0E3252Bccb954D722d4c464B64'
+                  m='0x'+call('eth_call',[dict(to=manager,data='0x5c60da1b'),tag])[-40:]
+                  t='0x'+call('eth_getStorageAt',[transmitter,slot,tag])[-40:]
+                  for address in [manager,m,t]:
+                      for url in [f'https://sourcify.dev/server/v2/contract/{chain}/{address}?fields=compilation,deployment',f'{explorer}/api/v2/smart-contracts/{address}']:
+                          try:
+                              d=request(url)
+                              print(json.dumps(dict(chain=chain,address=address,url=url,block=tag,match=d.get('match'),runtimeMatch=d.get('runtimeMatch'),name=d.get('name'),verified=d.get('is_verified'),fullyVerified=d.get('is_fully_verified'),compilation=d.get('compilation'),authorization=False)))
+                          except Exception as e: print(json.dumps(dict(chain=chain,address=address,url=url,error=str(e),authorization=False)))
+                  if call('eth_getBlockByNumber',[tag,False])['hash']!=block['hash']: raise ValueError('Noncanonical block')
+              except Exception as e: print(json.dumps(dict(chain=chain,error=str(e),authorization=False)))
+          PY
