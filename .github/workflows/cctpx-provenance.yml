@@ -99,3 +99,24 @@ jobs:
             }catch(e){console.log(JSON.stringify({chain,error:String(e),authorization:false}));}
           }
           JS
+      - name: Compare remaining service proxy bytecode
+        run: |
+          npm install --no-save --no-audit --no-fund solc@0.8.25
+          node --input-type=module <<'JS'
+          import solc from 'solc';
+          const address='0x431871229103b780868f8c6bb820cd16ecf942bc';
+          for(const [chain,rpc] of [[8453,'https://base-rpc.publicnode.com'],[1,'https://ethereum-rpc.publicnode.com']]){
+            try{
+              const v=await fetch('https://sourcify.dev/server/v2/contract/'+chain+'/'+address+'?fields=sources,compilation,runtimeBytecode',{signal:AbortSignal.timeout(20000)}).then(r=>r.json());
+              const c=v.compilation;
+              const output=JSON.parse(solc.compile(JSON.stringify({language:'Solidity',sources:v.sources,settings:{...c.compilerSettings,outputSelection:{'*':{'*':['evm.deployedBytecode']}}}})));
+              const [path,name]=c.fullyQualifiedName.split(':');
+              const artifact=output.contracts?.[path]?.[name]?.evm?.deployedBytecode;
+              if(!artifact)throw Error(JSON.stringify(output.errors?.filter(e=>e.severity==='error')).slice(0,2000));
+              if(Object.values(artifact.immutableReferences??{}).flat().length)throw Error('Unexpected immutable references');
+              const observed=await fetch(rpc,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'eth_getCode',params:[address,'latest']}),signal:AbortSignal.timeout(15000)}).then(r=>r.json());
+              const strip=h=>h.slice(0,-(parseInt(h.slice(-4),16)+2)*2);
+              console.log(JSON.stringify({chain,contract:c.fullyQualifiedName,exact:observed.result==='0x'+artifact.object,executableMatch:strip(observed.result.slice(2))===strip(artifact.object),authorization:false}));
+            }catch(e){console.log(JSON.stringify({chain,error:String(e),authorization:false}));}
+          }
+          JS
