@@ -9,6 +9,11 @@ export async function pollCctpxRetry(result:Result,provider:EIP1193Provider,wall
  const step=transfers[0] as {state:string;txHash?:string;transactionHash?:string}|undefined;
  if(transfers.length!==1||step?.state!=='success'||(step.transactionHash??step.txHash)?.toLowerCase()!==sourceTx.toLowerCase())throw new Error('Source hash mismatch');
  if(step.transactionHash&&step.txHash&&step.transactionHash.toLowerCase()!==step.txHash.toLowerCase())throw new Error('Conflicting SDK hashes');
+ const forwards=result.steps.filter(s=>s.name==='forward');
+ if(forwards.length>1||forwards.some(s=>{
+ const step=s as {state:string;transactionHash?:string;txHash?:string;batchId?:string};
+ return step.state==='success'||Boolean(step.transactionHash||step.txHash||step.batchId);
+ }))throw new Error('Inspect existing destination evidence before retry');
  const failed=result.steps.filter(s=>s.state==='error');
  if(!failed.length||failed.some(s=>!['fetchAttestation','forward'].includes(s.name)))throw new Error('Not forward-only');
  const {address,adapter}=await connectBrowserWallet(readOnlyRecoveryProvider(provider));
