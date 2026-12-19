@@ -1,13 +1,14 @@
 import {getAddress,type Hex} from 'viem';
-// Candidate layout derived from observed Circle type-2 messages, not an audited ABI.
+// Circle TransferMessage.sol, verified service implementation; evidence run 50496153165.
+// Recovery policy deliberately accepts only 20-byte EVM addresses and no hooks.
 export function decodeCctpxMessageBody(body:Hex){
  const h=body.slice(2).toLowerCase();
- if(!/^0x(?:[0-9a-fA-F]{2})+$/.test(body)||![380,386].includes(h.length)||h.slice(0,24)!=='8b99e90a0000000000000002')throw Error('Unsupported CCTPx body');
- const tokenId=('0x'+h.slice(24,88)) as Hex;
- const amount=BigInt('0x'+h.slice(88,152));
- const expirationBlock=BigInt('0x'+h.slice(152,216));
- const feeExecuted=BigInt('0x'+h.slice(216,280));
- if(!/^0*$/.test(h.slice(280,-100)))throw Error('Unsupported extension');
- if(h.slice(-100,-80)!=='00140000001400000000')throw Error('Unsupported address or hook layout');
- return {tokenId,amount,expirationBlock,feeExecuted,sourceAddress:getAddress('0x'+h.slice(-80,-40)),destinationAddress:getAddress('0x'+h.slice(-40)),authorization:false as const};
+ if(!/^0x(?:[0-9a-fA-F]{2})+$/.test(body)||h.length!==386||h.slice(0,24)!=='8b99e90a0000000000000002')throw Error('Unsupported CCTPx body');
+ const field=(start:number,length:number)=>h.slice(start*2,(start+length)*2);
+ const tokenId=('0x'+field(12,32)) as Hex;
+ const amount=BigInt('0x'+field(44,32));
+ const expirationBlock=BigInt('0x'+field(76,32));
+ const feeExecuted=BigInt('0x'+field(108,32));
+ if(field(140,1)!=='00'||field(141,4)!=='00000014'||field(145,4)!=='00000014'||field(149,4)!=='00000000')throw Error('Unsupported address or hook layout');
+ return {tokenId,amount,expirationBlock,feeExecuted,sourceAddress:getAddress('0x'+field(153,20)),destinationAddress:getAddress('0x'+field(173,20)),authorization:false as const};
 }
