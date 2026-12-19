@@ -1,0 +1,54 @@
+name: CCTPx dependency evidence
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/cctpx-dependencies.yml'
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          npm install --no-save --no-audit --no-fund viem@2.57.5 solc@0.8.28
+          node --input-type=module <<'JS'
+          import solc from 'solc';
+          import {createPublicClient,http,keccak256,getAddress} from 'viem';
+          const impl='0x0931dC7Af6d6b113C93016a59f3016E3405848Cd';
+          for(const [chain,rpc] of [[8453,'https://base-rpc.publicnode.com'],[1,'https://ethereum-rpc.publicnode.com']]){
+            const c=createPublicClient({transport:http(rpc)});
+            if(await c.getChainId()!==chain)throw Error('Chain mismatch');
+            const b=await c.getBlock({blockTag:'latest'}),blockNumber=b.number;
+            const v=await fetch('https://sourcify.dev/server/v2/contract/'+chain+'/'+impl+'?fields=sources,compilation',{signal:AbortSignal.timeout(20000)}).then(r=>r.json());
+            if(v.runtimeMatch!=='exact_match')throw Error('Missing exact match');
+            const o=JSON.parse(solc.compile(JSON.stringify({language:'Solidity',sources:v.sources,settings:{...v.compilation.compilerSettings,outputSelection:{'*':{'*':['evm.deployedBytecode'],'':['ast']}}}})));
+            const [path,name]=v.compilation.fullyQualifiedName.split(':');
+            const a=o.contracts[path][name].evm.deployedBytecode;
+            const names={};
+            function walk(n){if(!n||typeof n!=='object')return;if(n.nodeType==='VariableDeclaration')names[n.id]=n.name;for(const x of Object.values(n))walk(x)}
+            for(const s of Object.values(o.sources))walk(s.ast);
+            const code=await c.getBytecode({address:impl,blockNumber});
+            let reconstructed=a.object;
+            for(const [id,refs] of Object.entries(a.immutableReferences)){
+              const values=refs.map(r=>code.slice(2+r.start*2,2+(r.start+r.length)*2));
+              if(new Set(values).size!==1)throw Error('Inconsistent immutable');
+              for(const r of refs)reconstructed=reconstructed.slice(0,r.start*2)+values[0]+reconstructed.slice((r.start+r.length)*2);
+              console.log(JSON.stringify({chain,immutable:names[id],value:values[0],authorization:false}));
+              if(/DELEGATE/.test(names[id]??'')&&/^0{24}[0-9a-f]{40}$/i.test(values[0])){
+                const address=getAddress('0x'+values[0].slice(-40));
+                const runtime=await c.getBytecode({address,blockNumber});
+                if(!runtime||runtime==='0x')throw Error('Missing delegate code');
+                const verified=await fetch('https://sourcify.dev/server/v2/contract/'+chain+'/'+address+'?fields=compilation',{signal:AbortSignal.timeout(20000)}).then(r=>r.json());
+                console.log(JSON.stringify({chain,delegate:names[id],address,hash:keccak256(runtime),match:verified.runtimeMatch,compilation:verified.compilation,authorization:false}));
+              }
+            }
+            if('0x'+reconstructed.toLowerCase()!==code.toLowerCase())throw Error('Implementation reproduction mismatch');
+            if((await c.getBlock({blockNumber})).hash!==b.hash)throw Error('Reorg');
+            for(const [path,source] of Object.entries(v.sources))if(/\/(TransferMessage|CCTSMessage)\.sol$/.test(path))console.log(JSON.stringify({chain,path,source,authorization:false}));
+          }
+          JS
