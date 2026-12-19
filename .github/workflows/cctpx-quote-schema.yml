@@ -25,7 +25,7 @@ jobs:
               for name,entry in sources.items():
                   content=entry['content']
                   if '/openzeppelin/' in name or '/solady/' in name: continue
-                  if any(term in content for term in ['signedQuote','feeExecuted','FeeClaim','FeeQuote']):
+                  if any(term in content for term in ['signedQuote','feeExecuted','FeeClaim','FeeQuote','PRE_FINALITY','getFeeExecuted','preFinality','_collectFees','collectFeesWithQuote','getQuoteItem','feeAmount','getFeeAmount']):
                       print(json.dumps(dict(address=address,source=name,content=content,authorization=False)))
                       selected+=1
               if not selected: raise RuntimeError('No fee schema evidence '+address)
