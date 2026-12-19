@@ -1,8 +1,8 @@
 import {getAddress,keccak256,type Address,type Hex,type PublicClient} from 'viem';
 const slot='0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc';
-export async function verifyProxy(client:PublicClient,chainId:number,proxy:Address,expected:{implementation:Address;proxyHash:Hex;implementationHash:Hex}){
+export async function verifyProxy(client:PublicClient,chainId:number,proxy:Address,expected:{implementation:Address;proxyHash:Hex;implementationHash:Hex},atBlock?:bigint){
  if(await client.getChainId()!==chainId)throw new Error('RPC chain mismatch');
- const block=await client.getBlock({blockTag:'latest'});
+ const block=await client.getBlock(atBlock===undefined?{blockTag:'latest'}:{blockNumber:atBlock});
  const blockNumber=block.number;
  const raw=await client.getStorageAt({address:proxy,slot,blockNumber});
  if(!raw||!/^0x0{24}[0-9a-fA-F]{40}$/.test(raw))throw new Error('Unsupported proxy storage');
