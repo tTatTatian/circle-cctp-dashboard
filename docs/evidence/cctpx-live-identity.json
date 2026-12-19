@@ -1,0 +1,22 @@
+{
+  "commit": "d3b99be5d605502934bc9237613029a748f5f9c9",
+  "runId": 50498627351,
+  "jobId": 155816750640,
+  "executionAuthorized": false,
+  "records": [
+    {
+      "domain": 6,
+      "blockNumber": "72499757",
+      "blockHash": "0x452182ca6b846407140084607a8490e93c91d5e8f949e3a4be28a562f6ce3211",
+      "identityVerified": true,
+      "executionAuthorized": false
+    },
+    {
+      "domain": 0,
+      "blockNumber": "26664993",
+      "blockHash": "0x8feb0f85129dd93d977f1a68acb5acf44ec3f1dec9c7c911ddc896502eafe0d6",
+      "identityVerified": true,
+      "executionAuthorized": false
+    }
+  ]
+}
