@@ -22,3 +22,7 @@ jobs:
           sed -n '6565,6695p' node_modules/@circle-fin/provider-cctpx/index.d.ts
           npm audit --omit=dev --json > /tmp/audit.json || true
           node -e 'const a=require("/tmp/audit.json"); console.log(JSON.stringify({metadata:a.metadata,vulnerabilities:a.vulnerabilities}))'
+          grep -n -A 65 -E '^(interface|type) (ChainDefinition|EvmChainDefinition|EVMChainDefinition|Blockchain|BridgeConfig)\b' node_modules/@circle-fin/bridge-kit/index.d.ts | head -n 450
+          npm view toml version
+          npm view stream-json version
+          npm view uuid version
