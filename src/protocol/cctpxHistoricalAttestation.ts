@@ -21,10 +21,17 @@ export async function inspectHistoricalAttestation(client:PublicClient,input:{ha
  const threshold=await client.readContract({...read,functionName:'signatureThreshold'});
  if(threshold===0n||threshold!==BigInt(recovered.signers.length))throw Error('Historical threshold mismatch');
  for(const signer of recovered.signers)if(!await client.readContract({...read,functionName:'isEnabledAttester',args:[signer]}))throw Error('Historical attester mismatch');
+ const parent=await client.getBlock({blockNumber:blockNumber-1n});
+ const current=await client.getBlock({blockNumber});
+ if(!parent.hash||current.parentHash!==parent.hash||current.hash!==receipt.blockHash)throw Error('Historical parent mismatch');
+ const priorIdentity=await verifyCctpxDestinationTransmitter(client,input.domain,blockNumber-1n);
+ if(priorIdentity.blockHash!==parent.hash||priorIdentity.transmitter!==identity.transmitter)throw Error('Historical parent identity mismatch');
+ const prior=await client.readContract({...read,blockNumber:blockNumber-1n,functionName:'usedNonces',args:[nonce]});
+ if(prior!==0n)throw Error('Nonce already consumed before destination block');
  const consumed=await client.readContract({...read,functionName:'usedNonces',args:[nonce]});
  if(consumed!==1n)throw Error('Nonce not consumed at receipt block');
  if(await client.getChainId()!==input.chainId||(await client.getBlock({blockNumber})).hash!==receipt.blockHash)throw Error('Historical observation changed');
- return {blockNumber,blockHash:receipt.blockHash,nonce,signers:recovered.signers,threshold,calldataMatched:true as const,nonceConsumed:true as const,blockEndMembershipMatched:true as const,attestationVerified:false as const,settlementVerified:false as const,retryAuthorized:false as const};
+ return {blockNumber,blockHash:receipt.blockHash,nonce,signers:recovered.signers,threshold,nonceUnusedAtParent:true as const,calldataMatched:true as const,nonceConsumed:true as const,blockEndMembershipMatched:true as const,attestationVerified:false as const,settlementVerified:false as const,retryAuthorized:false as const};
 }
 // End-of-block state is not transaction-index state; same-block configuration
 // changes must be excluded before authorizing settlement.
