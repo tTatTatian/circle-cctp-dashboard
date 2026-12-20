@@ -9,6 +9,7 @@ export function destinationReceiptClients(domain:number):{chainId:number;clients
 }
 export async function inspectConfiguredDestinationReceipt(domain:number,hash:Hex){
  const {chainId,clients}=destinationReceiptClients(domain);
- return inspectCctpxDestinationWithFallback(clients,{chainId,hash});
+ // Prefer dRPC for Ethereum historical inspection; retain both observations.
+ return inspectCctpxDestinationWithFallback(domain===0?[...clients].reverse():clients,{chainId,hash});
 }
 // Public RPC observations are read-only and never authorize settlement or retry.
