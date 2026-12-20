@@ -1,3 +1,6 @@
+import {getAddress} from 'viem';
+import {decodeCctpxMessageBody} from './cctpxMessage';
+import {inspectEurcDestination} from './cctpxDestinationEvidence';
 import {inspectHistoricalAttestation} from './cctpxHistoricalAttestation';
 import {createPublicClient,custom,type EIP1193Provider,type Hex} from 'viem';
 import {verifyCctpxContractIdentity} from './cctpxContractIdentity';
@@ -24,6 +27,7 @@ export async function inspectJournalEurcEvidence(id:string,provider:EIP1193Provi
  const identity=await verifyCctpxContractIdentity(client,source);
  const evidence=await inspectCanonicalCctpxIntent(client,{hash:record.sourceTx as Hex,chainId,environment:'mainnet',intent:{wallet:saved.review.wallet,recipient:saved.review.recipient,amount:saved.review.amount,source,destination},registry,transmitter:documentedMainnetContracts(source).messageTransmitter});
  const destinationReceipt=record.destinationTx?await inspectConfiguredDestinationReceipt(destination,record.destinationTx as Hex).then(receipt=>({status:'observed' as const,receipt}),()=>({status:'unresolved' as const})): {status:'not-recorded' as const};
+ let tokenDelivery:{status:'unresolved'|'not-recorded'|'candidate';evidence?:Awaited<ReturnType<typeof inspectEurcDestination>>}={status:record.destinationTx?'unresolved':'not-recorded'};
  let historicalAttestation:{status:'unresolved'|'not-recorded'|'candidate';evidence?:Awaited<ReturnType<typeof inspectHistoricalAttestation>>}={status:record.destinationTx?'unresolved':'not-recorded'};
  let destinationMessage:{status:'unresolved'|'not-recorded'|'candidate';nonce?:Hex}={status:record.destinationTx?'unresolved':'not-recorded'};
  if(record.destinationTx&&destinationReceipt.status==='observed'){
@@ -32,10 +36,15 @@ export async function inspectJournalEurcEvidence(id:string,provider:EIP1193Provi
  try{const candidate=await inspectDestinationMessage(rpc,{hash:record.destinationTx as Hex,chainId:config.chainId,domain:destination,sourceMessage:evidence.sourceMessage});
  destinationMessage={status:'candidate',nonce:candidate.nonce};
  historicalAttestation=await inspectHistoricalAttestation(rpc,{hash:record.destinationTx as Hex,chainId:config.chainId,domain:destination,message:candidate.message,attestation:candidate.attestation}).then(evidence=>({status:'candidate' as const,evidence}),()=>({status:'unresolved' as const}));
- if(historicalAttestation.status==='candidate')break;}catch{/* Unsupported message or unavailable evidence remains unresolved. */}
+ const body=decodeCctpxMessageBody(('0x'+candidate.message.slice(298)) as Hex);
+ const deployment=registry.deployments.find(d=>d.domainId===destination);
+ if(deployment&&body.tokenId===registry.tokenId&&body.destinationAddress===getAddress(saved.review.recipient)&&body.feeExecuted===0n&&body.expirationBlock===0n){
+ tokenDelivery=await inspectEurcDestination(rpc,{chainId:config.chainId,hash:record.destinationTx as Hex,token:getAddress(deployment.tokenAddress),recipient:body.destinationAddress,expectedAmount:body.amount}).then(delivery=>delivery.finalityVerified&&delivery.blockHash===candidate.blockHash?{status:'candidate' as const,evidence:delivery}:{status:'unresolved' as const},()=>({status:'unresolved' as const}));
+ }
+ if(historicalAttestation.status==='candidate'&&tokenDelivery.status==='candidate')break;}catch{/* Unsupported message or unavailable evidence remains unresolved. */}
  }
  }
- return {historicalAttestation,destinationMessage,destinationReceipt,id,sourceTx:evidence.sourceTx,blockHash:evidence.blockHash,messageHash:evidence.messageHash,destinationDomain:destination,destinationVerified:false as const,settlementVerified:false as const,intentMatched:true,registryMatched:true,identity,nativeFeePolicy:evidence.nativeFeePolicy,retryAuthorized:false as const};
+ return {tokenDelivery,historicalAttestation,destinationMessage,destinationReceipt,id,sourceTx:evidence.sourceTx,blockHash:evidence.blockHash,messageHash:evidence.messageHash,destinationDomain:destination,destinationVerified:false as const,settlementVerified:false as const,intentMatched:true,registryMatched:true,identity,nativeFeePolicy:evidence.nativeFeePolicy,retryAuthorized:false as const};
  });
 }
 // Does not authorize retry: destination verification and SDK binding remain mandatory.
