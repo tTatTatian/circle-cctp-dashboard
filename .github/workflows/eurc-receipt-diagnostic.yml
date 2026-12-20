@@ -1,0 +1,22 @@
+name: EURC receipt diagnostic
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/eurc-receipt-diagnostic.yml'
+      - 'tests/cctpxHistoricalReceipt.live.ts'
+      - 'src/protocol/cctpxDestination*.ts'
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - name: Inspect historical destination receipts without signing
+        run: npx --no-install tsx tests/cctpxHistoricalReceipt.live.ts
