@@ -32,6 +32,9 @@ export async function inspectHistoricalAttestation(client:PublicClient,input:{ha
  if(priorIdentity.blockHash!==parent.hash||priorIdentity.transmitter!==identity.transmitter)throw Error('Historical parent identity mismatch');
  const transmitterLogs=await client.getLogs({address:identity.transmitter,fromBlock:blockNumber,toBlock:blockNumber});
  if(transmitterLogs.some(log=>log.blockHash!==receipt.blockHash||log.removed))throw Error('Noncanonical transmitter logs');
+ const targetLogs=transmitterLogs.filter(log=>log.transactionHash?.toLowerCase()===input.hash.toLowerCase());
+ const boundEvent=targetLogs.filter(log=>log.logIndex===eventBinding.logIndex&&classifyTransmitterEvent(log).classification==='candidate-message-received');
+ if(boundEvent.length!==1)throw Error('Historical block log and receipt event mismatch');
  const otherTransmitterActivity=transmitterLogs.filter(log=>log.transactionHash?.toLowerCase()!==input.hash.toLowerCase()).length;
  const otherTransmitterEvents=transmitterLogs.filter(log=>log.transactionHash?.toLowerCase()!==input.hash.toLowerCase()).map(log=>({transactionHash:log.transactionHash,logIndex:log.logIndex,topic0:log.topics[0]??null,...classifyTransmitterEvent(log)}));
  const allTransmitterEvents=transmitterLogs.map(log=>classifyTransmitterEvent(log));
@@ -44,7 +47,7 @@ export async function inspectHistoricalAttestation(client:PublicClient,input:{ha
  const consumed=await client.readContract({...read,functionName:'usedNonces',args:[nonce]});
  if(consumed!==1n)throw Error('Nonce not consumed at receipt block');
  if(await client.getChainId()!==input.chainId||(await client.getBlock({blockNumber})).hash!==receipt.blockHash)throw Error('Historical observation changed');
- return {eventBinding,blockNumber,blockHash:receipt.blockHash,nonce,signers:recovered.signers,threshold,otherTransmitterActivity,otherTransmitterEvents,unrecognizedTransmitterEvents,intraBlockConfigurationExcluded:false as const,parentMembershipMatched:true as const,nonceUnusedAtParent:true as const,calldataMatched:true as const,nonceConsumed:true as const,blockEndMembershipMatched:true as const,attestationVerified:false as const,settlementVerified:false as const,retryAuthorized:false as const};
+ return {blockLogBindingMatched:true as const,eventBinding,blockNumber,blockHash:receipt.blockHash,nonce,signers:recovered.signers,threshold,otherTransmitterActivity,otherTransmitterEvents,unrecognizedTransmitterEvents,intraBlockConfigurationExcluded:false as const,parentMembershipMatched:true as const,nonceUnusedAtParent:true as const,calldataMatched:true as const,nonceConsumed:true as const,blockEndMembershipMatched:true as const,attestationVerified:false as const,settlementVerified:false as const,retryAuthorized:false as const};
 }
 // End-of-block state is not transaction-index state; same-block configuration
 // changes must be excluded before authorizing settlement.
