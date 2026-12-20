@@ -5,6 +5,7 @@ import {fetchMainnetEurcRegistry} from './cctpxRegistry';
 import {inspectCanonicalCctpxIntent} from './cctpxCanonicalIntent';
 import {documentedMainnetContracts} from './trustedContracts';
 import {readOnlyRecoveryProvider} from './cctpxReadOnlyProvider';
+import {inspectConfiguredDestinationReceipt} from './cctpxDestinationRpc';
 import {withRecoveryLock} from './recoveryLock';
 const chainIds:Readonly<Partial<Record<number,number>>>={0:1,1:43114,6:8453,14:480,21:57073};
 export async function inspectJournalEurcEvidence(id:string,provider:EIP1193Provider){
@@ -20,7 +21,8 @@ export async function inspectJournalEurcEvidence(id:string,provider:EIP1193Provi
  const client=createPublicClient({transport:custom(readOnlyRecoveryProvider(provider))});
  const identity=await verifyCctpxContractIdentity(client,source);
  const evidence=await inspectCanonicalCctpxIntent(client,{hash:record.sourceTx as Hex,chainId,environment:'mainnet',intent:{wallet:saved.review.wallet,recipient:saved.review.recipient,amount:saved.review.amount,source,destination},registry,transmitter:documentedMainnetContracts(source).messageTransmitter});
- return {id,sourceTx:evidence.sourceTx,blockHash:evidence.blockHash,messageHash:evidence.messageHash,destinationDomain:destination,destinationVerified:false as const,settlementVerified:false as const,intentMatched:true,registryMatched:true,identity,nativeFeePolicy:evidence.nativeFeePolicy,retryAuthorized:false as const};
+ const destinationReceipt=record.destinationTx?await inspectConfiguredDestinationReceipt(destination,record.destinationTx as Hex).then(receipt=>({status:'observed' as const,receipt}),()=>({status:'unresolved' as const})): {status:'not-recorded' as const};
+ return {destinationReceipt,id,sourceTx:evidence.sourceTx,blockHash:evidence.blockHash,messageHash:evidence.messageHash,destinationDomain:destination,destinationVerified:false as const,settlementVerified:false as const,intentMatched:true,registryMatched:true,identity,nativeFeePolicy:evidence.nativeFeePolicy,retryAuthorized:false as const};
  });
 }
 // Does not authorize retry: destination verification and SDK binding remain mandatory.
