@@ -1,12 +1,25 @@
 import {destinationReceiptClients} from '../src/protocol/cctpxDestinationRpc';
 import {inspectCctpxDestinationReceipt} from '../src/protocol/cctpxDestinationReceipt';
-import type {Hex} from 'viem';
+import {decodeFunctionData,parseAbi,type Hex} from 'viem';
+import {decodeCctpxMessageBody} from '../src/protocol/cctpxMessage';
+import {mainnetEurcTokenId} from '../src/protocol/cctpxRegistry';
+const abi=parseAbi(['function receiveMessage(bytes message,bytes attestation) returns (bool)']);
 const hashes:Hex[]=['0xb1c5851a4d8a464d68e100318dfb50d34d7d4b6696cc82671c7fb7149cb03944','0xcc68c8de0d31b43dc5b0e512b2ca59dd9e656e1845323e8989aa0f0e1b09801a'];
 async function main(){
  const {chainId,clients}=destinationReceiptClients(0);
  for(const hash of hashes){
  const results=await Promise.allSettled(clients.map(client=>inspectCctpxDestinationReceipt(client,{hash,chainId})));
- console.log(JSON.stringify({hash,observations:results.map((result,index)=>({provider:index===0?'PublicNode':'dRPC',status:result.status,evidence:result.status==='fulfilled'?result.value:undefined,error:result.status==='rejected'?String(result.reason):undefined})),settlementVerified:false,retryAuthorized:false}));
+ const messageObservations=await Promise.allSettled(clients.map(async client=>{
+ const receipt=await inspectCctpxDestinationReceipt(client,{hash,chainId});
+ const tx=await client.getTransaction({hash});
+ if(tx.blockHash!==receipt.blockHash||tx.to?.toLowerCase()!=='0x81d40f21f12a8f0e3252bccb954d722d4c464b64')throw Error('Unexpected transmitter or block');
+ const {args:[message]}=decodeFunctionData({abi,data:tx.input});
+ if(message.slice(2,26)!=='000000010000000600000000')throw Error('Unexpected message header');
+ const body=decodeCctpxMessageBody(('0x'+message.slice(298)) as Hex);
+ if(body.tokenId.toLowerCase()!==mainnetEurcTokenId.toLowerCase())throw Error('Unexpected token');
+ return {amount:body.amount.toString(),fee:body.feeExecuted.toString(),expiration:body.expirationBlock.toString(),tokenMatched:true,authorization:false};
+ }));
+ console.log(JSON.stringify({hash,messageObservations:messageObservations.map(r=>r.status==='fulfilled'?r.value:{error:String(r.reason)}),observations:results.map((result,index)=>({provider:index===0?'PublicNode':'dRPC',status:result.status,evidence:result.status==='fulfilled'?result.value:undefined,error:result.status==='rejected'?String(result.reason):undefined})),settlementVerified:false,retryAuthorized:false}));
  }
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});
