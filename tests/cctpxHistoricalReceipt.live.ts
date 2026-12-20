@@ -1,8 +1,10 @@
 import {destinationReceiptClients} from '../src/protocol/cctpxDestinationRpc';
 import {inspectCctpxDestinationReceipt} from '../src/protocol/cctpxDestinationReceipt';
-import {decodeFunctionData,parseAbi,type Hex} from 'viem';
+import {decodeFunctionData,parseAbi,getAddress,type Hex} from 'viem';
 import {decodeCctpxMessageBody} from '../src/protocol/cctpxMessage';
 import {mainnetEurcTokenId} from '../src/protocol/cctpxRegistry';
+import {inspectEurcDestination} from '../src/protocol/cctpxDestinationEvidence';
+const ethereumEurc=getAddress('0x1abaea1f7c830bd89acc67ec4af516284b1bc33c');
 const abi=parseAbi(['function receiveMessage(bytes message,bytes attestation) returns (bool)']);
 const hashes:Hex[]=['0xb1c5851a4d8a464d68e100318dfb50d34d7d4b6696cc82671c7fb7149cb03944','0xcc68c8de0d31b43dc5b0e512b2ca59dd9e656e1845323e8989aa0f0e1b09801a'];
 async function main(){
@@ -17,7 +19,8 @@ async function main(){
  if(message.slice(2,26)!=='000000010000000600000000')throw Error('Unexpected message header');
  const body=decodeCctpxMessageBody(('0x'+message.slice(298)) as Hex);
  if(body.tokenId.toLowerCase()!==mainnetEurcTokenId.toLowerCase())throw Error('Unexpected token');
- return {amount:body.amount.toString(),fee:body.feeExecuted.toString(),expiration:body.expirationBlock.toString(),tokenMatched:true,authorization:false};
+ const delivery=body.feeExecuted===0n&&body.expirationBlock===0n?await inspectEurcDestination(client,{chainId,hash,token:ethereumEurc,recipient:body.destinationAddress,expectedAmount:body.amount}).then(d=>({status:'observed',matched:d.tokenDeliveryMatched,finalized:d.finalityVerified,blockMatched:d.blockHash===receipt.blockHash}),e=>({status:'unresolved',error:String(e)})):{status:'unsupported-fee-or-expiration'};
+ return {delivery,amount:body.amount.toString(),fee:body.feeExecuted.toString(),expiration:body.expirationBlock.toString(),tokenMatched:true,authorization:false};
  }));
  console.log(JSON.stringify({hash,messageObservations:messageObservations.map(r=>r.status==='fulfilled'?r.value:{error:String(r.reason)}),observations:results.map((result,index)=>({provider:index===0?'PublicNode':'dRPC',status:result.status,evidence:result.status==='fulfilled'?result.value:undefined,error:result.status==='rejected'?String(result.reason):undefined})),settlementVerified:false,retryAuthorized:false}));
  }
