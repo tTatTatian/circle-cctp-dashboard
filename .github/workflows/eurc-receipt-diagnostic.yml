@@ -6,6 +6,11 @@ on:
       - '.github/workflows/eurc-receipt-diagnostic.yml'
       - 'tests/cctpxHistoricalReceipt.live.ts'
       - 'src/protocol/cctpxDestination*.ts'
+      - 'src/protocol/cctpxHistoricalAttestation.ts'
+      - 'src/protocol/cctpxTransmitterEvents.ts'
+      - 'src/protocol/cctpxContractIdentity.ts'
+      - 'src/protocol/cctpxAttestation*.ts'
+      - 'src/protocol/sourceReceipt.ts'
 permissions:
   contents: read
 jobs:
