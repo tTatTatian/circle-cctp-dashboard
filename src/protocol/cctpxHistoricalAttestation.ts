@@ -1,3 +1,4 @@
+import {classifyTransmitterEvent} from './cctpxTransmitterEvents';
 import {decodeFunctionData,parseAbi,type PublicClient,type Hex} from 'viem';
 import {verifyCctpxDestinationTransmitter} from './cctpxContractIdentity';
 import {recoverCctpxAttestationSigners} from './cctpxAttestationSignatures';
@@ -29,7 +30,7 @@ export async function inspectHistoricalAttestation(client:PublicClient,input:{ha
  const transmitterLogs=await client.getLogs({address:identity.transmitter,fromBlock:blockNumber,toBlock:blockNumber});
  if(transmitterLogs.some(log=>log.blockHash!==receipt.blockHash||log.removed))throw Error('Noncanonical transmitter logs');
  const otherTransmitterActivity=transmitterLogs.filter(log=>log.transactionHash?.toLowerCase()!==input.hash.toLowerCase()).length;
- const otherTransmitterEvents=transmitterLogs.filter(log=>log.transactionHash?.toLowerCase()!==input.hash.toLowerCase()).map(log=>({transactionHash:log.transactionHash,logIndex:log.logIndex,topic0:log.topics[0]??null,classification:'unclassified' as const}));
+ const otherTransmitterEvents=transmitterLogs.filter(log=>log.transactionHash?.toLowerCase()!==input.hash.toLowerCase()).map(log=>({transactionHash:log.transactionHash,logIndex:log.logIndex,topic0:log.topics[0]??null,...classifyTransmitterEvent(log)}));
  const priorThreshold=await client.readContract({...read,blockNumber:blockNumber-1n,functionName:'signatureThreshold'});
  if(priorThreshold!==threshold)throw Error('Attester threshold changed across destination block');
  for(const signer of recovered.signers)if(!await client.readContract({...read,blockNumber:blockNumber-1n,functionName:'isEnabledAttester',args:[signer]}))throw Error('Historical parent attester mismatch');
