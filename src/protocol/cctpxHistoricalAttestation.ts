@@ -1,0 +1,26 @@
+import {parseAbi,type PublicClient,type Hex} from 'viem';
+import {verifyCctpxDestinationTransmitter} from './cctpxContractIdentity';
+import {recoverCctpxAttestationSigners} from './cctpxAttestationSignatures';
+import {inspectCctpxDestinationReceipt} from './cctpxDestinationReceipt';
+const abi=parseAbi(['function signatureThreshold() view returns (uint256)','function isEnabledAttester(address) view returns (bool)','function usedNonces(bytes32) view returns (uint256)']);
+export async function inspectHistoricalAttestation(client:PublicClient,input:{hash:Hex;chainId:number;domain:number;message:Hex;attestation:Hex}){
+ const receipt=await inspectCctpxDestinationReceipt(client,input);
+ const tx=await client.getTransactionReceipt({hash:input.hash});
+ if(tx.blockHash!==receipt.blockHash||tx.blockNumber===0n)throw Error('Historical receipt mismatch');
+ const blockNumber=tx.blockNumber;
+ const identity=await verifyCctpxDestinationTransmitter(client,input.domain,blockNumber);
+ if(identity.blockHash!==receipt.blockHash||identity.chainId!==input.chainId)throw Error('Historical identity mismatch');
+ const recovered=await recoverCctpxAttestationSigners(input.message,input.attestation);
+ const nonce=('0x'+input.message.slice(26,90)) as Hex;
+ if(!/^0x[0-9a-fA-F]{64}$/.test(nonce)||BigInt(nonce)===0n)throw Error('Invalid nonce');
+ const read={address:identity.transmitter,abi,blockNumber} as const;
+ const threshold=await client.readContract({...read,functionName:'signatureThreshold'});
+ if(threshold===0n||threshold!==BigInt(recovered.signers.length))throw Error('Historical threshold mismatch');
+ for(const signer of recovered.signers)if(!await client.readContract({...read,functionName:'isEnabledAttester',args:[signer]}))throw Error('Historical attester mismatch');
+ const consumed=await client.readContract({...read,functionName:'usedNonces',args:[nonce]});
+ if(consumed!==1n)throw Error('Nonce not consumed at receipt block');
+ if(await client.getChainId()!==input.chainId||(await client.getBlock({blockNumber})).hash!==receipt.blockHash)throw Error('Historical observation changed');
+ return {blockNumber,blockHash:receipt.blockHash,nonce,signers:recovered.signers,threshold,nonceConsumed:true as const,blockEndMembershipMatched:true as const,attestationVerified:false as const,settlementVerified:false as const,retryAuthorized:false as const};
+}
+// End-of-block state is not transaction-index state; same-block configuration
+// changes and calldata binding must be excluded before authorizing settlement.
