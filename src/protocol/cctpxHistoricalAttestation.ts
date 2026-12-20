@@ -1,4 +1,4 @@
-import {parseAbi,type PublicClient,type Hex} from 'viem';
+import {decodeFunctionData,parseAbi,type PublicClient,type Hex} from 'viem';
 import {verifyCctpxDestinationTransmitter} from './cctpxContractIdentity';
 import {recoverCctpxAttestationSigners} from './cctpxAttestationSignatures';
 import {inspectCctpxDestinationReceipt} from './cctpxDestinationReceipt';
@@ -10,6 +10,10 @@ export async function inspectHistoricalAttestation(client:PublicClient,input:{ha
  const blockNumber=tx.blockNumber;
  const identity=await verifyCctpxDestinationTransmitter(client,input.domain,blockNumber);
  if(identity.blockHash!==receipt.blockHash||identity.chainId!==input.chainId)throw Error('Historical identity mismatch');
+ const transaction=await client.getTransaction({hash:input.hash});
+ if(transaction.blockHash!==receipt.blockHash||transaction.to?.toLowerCase()!==identity.transmitter.toLowerCase()||transaction.hash.toLowerCase()!==input.hash.toLowerCase())throw Error('Historical transaction mismatch');
+ const decoded=decodeFunctionData({abi:parseAbi(['function receiveMessage(bytes message,bytes attestation) returns (bool)']),data:transaction.input});
+ if(decoded.args[0].toLowerCase()!==input.message.toLowerCase()||decoded.args[1].toLowerCase()!==input.attestation.toLowerCase())throw Error('Historical calldata mismatch');
  const recovered=await recoverCctpxAttestationSigners(input.message,input.attestation);
  const nonce=('0x'+input.message.slice(26,90)) as Hex;
  if(!/^0x[0-9a-fA-F]{64}$/.test(nonce)||BigInt(nonce)===0n)throw Error('Invalid nonce');
@@ -20,7 +24,7 @@ export async function inspectHistoricalAttestation(client:PublicClient,input:{ha
  const consumed=await client.readContract({...read,functionName:'usedNonces',args:[nonce]});
  if(consumed!==1n)throw Error('Nonce not consumed at receipt block');
  if(await client.getChainId()!==input.chainId||(await client.getBlock({blockNumber})).hash!==receipt.blockHash)throw Error('Historical observation changed');
- return {blockNumber,blockHash:receipt.blockHash,nonce,signers:recovered.signers,threshold,nonceConsumed:true as const,blockEndMembershipMatched:true as const,attestationVerified:false as const,settlementVerified:false as const,retryAuthorized:false as const};
+ return {blockNumber,blockHash:receipt.blockHash,nonce,signers:recovered.signers,threshold,calldataMatched:true as const,nonceConsumed:true as const,blockEndMembershipMatched:true as const,attestationVerified:false as const,settlementVerified:false as const,retryAuthorized:false as const};
 }
 // End-of-block state is not transaction-index state; same-block configuration
-// changes and calldata binding must be excluded before authorizing settlement.
+// changes must be excluded before authorizing settlement.
