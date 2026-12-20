@@ -8,8 +8,9 @@ export function EurcRecovery(){
  const [results,setResults]=useState<{id:string;state:string;sourceTx?:string;destinationTx?:string;candidate?:boolean;checks?:{label:string;matched:boolean}[];detail:unknown}[]>([]);
  const [busy,setBusy]=useState(false);
  const running=useRef(false);
+ const queued=useRef(false);
  const inspect=useCallback(async()=>{
- if(running.current)return;
+ if(running.current){queued.current=true;return;}
  running.current=true;
  setBusy(true);
  try{
@@ -31,7 +32,7 @@ export function EurcRecovery(){
  }catch(e){results.push({id:record.id,state:record.state,sourceTx:record.sourceTx,detail:{status:'inspection-required',reason:e instanceof Error?e.message:String(e)}});}
  }
  setResults(results);setStatus(results.length?'Read-only inspection completed.':'No recoverable EURC transfers on this device.');
- }catch(e){setResults([]);setStatus(e instanceof Error?e.message:'Recovery inspection failed');}finally{running.current=false;setBusy(false);}
+ }catch(e){setResults([]);setStatus(e instanceof Error?e.message:'Recovery inspection failed');}finally{running.current=false;setBusy(false);if(queued.current){queued.current=false;void inspect();}}
  },[]);
  useEffect(()=>{void inspect();const refresh=()=>{if(document.visibilityState==='visible')void inspect();};const timer=window.setInterval(refresh,30000);window.addEventListener('focus',refresh);window.addEventListener('circle-history-refresh',refresh);return()=>{window.clearInterval(timer);window.removeEventListener('focus',refresh);window.removeEventListener('circle-history-refresh',refresh);};},[inspect]);
  return <div><h3>EURC recovery</h3><p>Automatically inspect existing transfers and wallet batches while the dashboard is visible. No new transfer is submitted. Forward retry remains disabled pending trusted on-chain verification.</p><button disabled={busy} onClick={inspect}>{busy?'Inspecting…':'Inspect EURC recovery'}</button>{status&&<p role="status">{status}</p>}{results.map(record=><article className="quote-card" key={record.id}><div className="quote-caption">EURC · Mainnet recovery history</div><h4>{record.state}</h4><p style={{overflowWrap:'anywhere'}}>{record.id}</p>{record.sourceTx&&<p style={{overflowWrap:'anywhere'}}>Source transaction: {record.sourceTx}</p>}{record.destinationTx&&<p style={{overflowWrap:'anywhere'}}>Destination transaction: {record.destinationTx}</p>}<p role="status">{record.candidate?'Delivery evidence matched — settlement verification pending.':'Recovery evidence incomplete or unresolved.'}</p>{record.checks&&<ul>{record.checks.map(check=><li key={check.label}>{check.label}: {check.matched?'Matched':'Pending or unresolved'}</li>)}</ul>}<details><summary>Read-only recovery evidence</summary><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{JSON.stringify(record.detail,(_key,value)=>typeof value==='bigint'?value.toString():value,2)}</pre></details><p>Retry not authorized. No settlement inferred.</p></article>)}</div>;
