@@ -4,6 +4,10 @@ import {decodeFunctionData,parseAbi,getAddress,type Hex} from 'viem';
 import {decodeCctpxMessageBody} from '../src/protocol/cctpxMessage';
 import {mainnetEurcTokenId} from '../src/protocol/cctpxRegistry';
 import {inspectEurcDestination} from '../src/protocol/cctpxDestinationEvidence';
+import {inspectSourceMessage} from '../src/protocol/sourceReceipt';
+import {inspectCctpxAttestation} from '../src/protocol/cctpxAttestationEvidence';
+const transmitter=getAddress('0x81d40f21f12a8f0e3252bccb954d722d4c464b64');
+const sourceHashes:Hex[]=['0x1d2166edc1ff0265f41747f49b3089d4a4102e5f480f68ee95038566df955fd6','0x1f55542d8e73f30e9084528b17a80bb5f3175ad8001045fdb9778ee759712d59'];
 const ethereumEurc=getAddress('0x1abaea1f7c830bd89acc67ec4af516284b1bc33c');
 const abi=parseAbi(['function receiveMessage(bytes message,bytes attestation) returns (bool)']);
 const hashes:Hex[]=['0xb1c5851a4d8a464d68e100318dfb50d34d7d4b6696cc82671c7fb7149cb03944','0xcc68c8de0d31b43dc5b0e512b2ca59dd9e656e1845323e8989aa0f0e1b09801a'];
@@ -15,12 +19,15 @@ async function main(){
  const receipt=await inspectCctpxDestinationReceipt(client,{hash,chainId});
  const tx=await client.getTransaction({hash});
  if(tx.blockHash!==receipt.blockHash||tx.to?.toLowerCase()!=='0x81d40f21f12a8f0e3252bccb954d722d4c464b64')throw Error('Unexpected transmitter or block');
- const {args:[message]}=decodeFunctionData({abi,data:tx.input});
+ const {args:[message,attestation]}=decodeFunctionData({abi,data:tx.input});
  if(message.slice(2,26)!=='000000010000000600000000')throw Error('Unexpected message header');
  const body=decodeCctpxMessageBody(('0x'+message.slice(298)) as Hex);
  if(body.tokenId.toLowerCase()!==mainnetEurcTokenId.toLowerCase())throw Error('Unexpected token');
  const delivery=body.feeExecuted===0n&&body.expirationBlock===0n?await inspectEurcDestination(client,{chainId,hash,token:ethereumEurc,recipient:body.destinationAddress,expectedAmount:body.amount}).then(d=>({status:'observed',matched:d.tokenDeliveryMatched,finalized:d.finalityVerified,blockMatched:d.blockHash===receipt.blockHash}),e=>({status:'unresolved',error:String(e)})):{status:'unsupported-fee-or-expiration'};
- return {delivery,amount:body.amount.toString(),fee:body.feeExecuted.toString(),expiration:body.expirationBlock.toString(),tokenMatched:true,authorization:false};
+ const sourceClients=destinationReceiptClients(6);
+ const sourceBinding=await Promise.allSettled(sourceClients.clients.map(async sourceClient=>{const e=await inspectSourceMessage(sourceClient,{chainId:sourceClients.chainId,hash:sourceHashes[hashes.indexOf(hash)],transmitter,attestedMessage:message});return {matched:true,finalized:e.finalityVerified,block:e.blockNumber.toString()};}));
+ const attesterEvidence=await inspectCctpxAttestation(client,{chainId,sourceDomain:6,destinationDomain:0,transmitter,message,attestation}).then(e=>({status:'candidate',signers:e.signers.length,authorization:false}),e=>({status:'unresolved',error:String(e)}));
+ return {sourceBinding:sourceBinding.map(r=>r.status==='fulfilled'?r.value:{error:String(r.reason)}),attesterEvidence,delivery,amount:body.amount.toString(),fee:body.feeExecuted.toString(),expiration:body.expirationBlock.toString(),tokenMatched:true,authorization:false};
  }));
  console.log(JSON.stringify({hash,messageObservations:messageObservations.map(r=>r.status==='fulfilled'?r.value:{error:String(r.reason)}),observations:results.map((result,index)=>({provider:index===0?'PublicNode':'dRPC',status:result.status,evidence:result.status==='fulfilled'?result.value:undefined,error:result.status==='rejected'?String(result.reason):undefined})),settlementVerified:false,retryAuthorized:false}));
  }
