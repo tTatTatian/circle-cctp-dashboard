@@ -60,8 +60,22 @@ export async function inspectHistoricalAttestation(client:PublicClient,input:{ha
  if(!before||!after||BigInt(before)!==prior||BigInt(after)!==consumed)return {status:'mismatch' as const,configurationVerified:false as const};
  return {status:'candidate' as const,slot,before,after,configurationVerified:false as const};
  })().catch(()=>({status:'unavailable' as const,configurationVerified:false as const}));
+ const traceEvidence=await (async()=>{
+ if(nonceStorage.status!=='candidate')return {status:'unresolved' as const,configurationVerified:false as const};
+ const result:unknown=await client.request({method:'debug_traceTransaction',params:[input.hash,{tracer:'prestateTracer',tracerConfig:{diffMode:true},timeout:'10s'}]} as never);
+ const obj=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==='object'&&!Array.isArray(v);
+ if(!obj(result)||!obj(result.pre)||!obj(result.post))throw Error('Invalid trace shape');
+ const account=(side:Record<string,unknown>)=>Object.entries(side).find(([key])=>key.toLowerCase()===identity.transmitter.toLowerCase())?.[1];
+ const pre=account(result.pre),post=account(result.post);
+ if(!obj(pre)||!obj(post)||!obj(post.storage))throw Error('Missing transmitter trace');
+ const before=pre.storage===undefined?{}:pre.storage;
+ if(!obj(before))throw Error('Invalid pre-state storage');
+ const entries=Object.entries(post.storage);
+ const matched=entries.length===1&&entries[0][0].toLowerCase()===nonceStorage.slot.toLowerCase()&&typeof entries[0][1]==='string'&&/^0x[0-9a-f]{64}$/i.test(entries[0][1])&&BigInt(entries[0][1])===consumed&&Object.keys(before).length===0;
+ return {status:matched?'candidate' as const:'mismatch' as const,configurationVerified:false as const};
+ })().catch(()=>({status:'unavailable' as const,configurationVerified:false as const}));
  if(await client.getChainId()!==input.chainId||(await client.getBlock({blockNumber})).hash!==receipt.blockHash)throw Error('Historical observation changed');
- return {nonceStorage,targetIndex,configurationStatus,blockLogBindingMatched:true as const,eventBinding,blockNumber,blockHash:receipt.blockHash,nonce,signers:recovered.signers,threshold,otherTransmitterActivity,otherTransmitterEvents,unrecognizedTransmitterEvents,intraBlockConfigurationExcluded:false as const,parentMembershipMatched:true as const,nonceUnusedAtParent:true as const,calldataMatched:true as const,nonceConsumed:true as const,blockEndMembershipMatched:true as const,attestationVerified:false as const,settlementVerified:false as const,retryAuthorized:false as const};
+ return {traceEvidence,nonceStorage,targetIndex,configurationStatus,blockLogBindingMatched:true as const,eventBinding,blockNumber,blockHash:receipt.blockHash,nonce,signers:recovered.signers,threshold,otherTransmitterActivity,otherTransmitterEvents,unrecognizedTransmitterEvents,intraBlockConfigurationExcluded:false as const,parentMembershipMatched:true as const,nonceUnusedAtParent:true as const,calldataMatched:true as const,nonceConsumed:true as const,blockEndMembershipMatched:true as const,attestationVerified:false as const,settlementVerified:false as const,retryAuthorized:false as const};
 }
 // End-of-block state is not transaction-index state; same-block configuration
 // changes must be excluded before authorizing settlement.
