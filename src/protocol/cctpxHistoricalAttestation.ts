@@ -83,11 +83,15 @@ export async function inspectHistoricalAttestation(client:PublicClient,input:{ha
  if(!obj(account)||!obj(account.storage))throw Error('Missing prestate storage');
  const storage=account.storage;
  const word=(key:string)=>{const v=Object.entries(storage).find(([k])=>k.toLowerCase()===key.toLowerCase())?.[1];if(typeof v!=='string'||!/^0x[0-9a-f]{64}$/i.test(v))throw Error('Missing storage word');return BigInt(v);};
+ const implementationAddress='0xa30c41865729c248067704d4db9f38385cbe1186' as const;
+ const implementationAccount=Object.entries(result).find(([key])=>key.toLowerCase()===implementationAddress)?.[1];
+ const implementationCode=obj(implementationAccount)?implementationAccount.code:undefined;
+ const traceCodeMatched=typeof implementationCode==='string'&&/^0x(?:[0-9a-f]{2})+$/i.test(implementationCode)&&keccak256(implementationCode as Hex)==='0x297080a27a2eac52d1be79af05bfa640a70b9dbc80f68fbb9e8db530e44924fd';
  const thresholdMatched=word('0x'+(4n).toString(16).padStart(64,'0'))===threshold;
  const membershipMatched=recovered.signers.every(signer=>word(keccak256(encodeAbiParameters([{type:'address'},{type:'uint256'}],[signer,6n])))>0n);
  const nonceUnused=word(nonceStorage.slot)===0n;
  const implementationMatched=word('0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc')===BigInt('0xa30c41865729c248067704d4db9f38385cbe1186');
- return {status:thresholdMatched&&membershipMatched&&nonceUnused&&implementationMatched?'candidate' as const:'mismatch' as const,thresholdMatched,membershipMatched,nonceUnused,implementationMatched,configurationVerified:false as const};
+ return {status:thresholdMatched&&membershipMatched&&nonceUnused&&implementationMatched&&traceCodeMatched?'candidate' as const:'mismatch' as const,thresholdMatched,membershipMatched,nonceUnused,implementationMatched,traceCodeMatched,configurationVerified:false as const};
  })().catch(()=>({status:'unavailable' as const,configurationVerified:false as const}));
  if(await client.getChainId()!==input.chainId||(await client.getBlock({blockNumber})).hash!==receipt.blockHash)throw Error('Historical observation changed');
  return {configurationPrestate,traceEvidence,nonceStorage,targetIndex,configurationStatus,blockLogBindingMatched:true as const,eventBinding,blockNumber,blockHash:receipt.blockHash,nonce,signers:recovered.signers,threshold,otherTransmitterActivity,otherTransmitterEvents,unrecognizedTransmitterEvents,intraBlockConfigurationExcluded:false as const,parentMembershipMatched:true as const,nonceUnusedAtParent:true as const,calldataMatched:true as const,nonceConsumed:true as const,blockEndMembershipMatched:true as const,attestationVerified:false as const,settlementVerified:false as const,retryAuthorized:false as const};
