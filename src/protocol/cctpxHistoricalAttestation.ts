@@ -74,8 +74,23 @@ export async function inspectHistoricalAttestation(client:PublicClient,input:{ha
  const matched=entries.length===1&&entries[0][0].toLowerCase()===nonceStorage.slot.toLowerCase()&&typeof entries[0][1]==='string'&&/^0x[0-9a-f]{64}$/i.test(entries[0][1])&&BigInt(entries[0][1])===consumed&&Object.keys(before).length===0;
  return {status:matched?'candidate' as const:'mismatch' as const,configurationVerified:false as const};
  })().catch(()=>({status:'unavailable' as const,configurationVerified:false as const}));
+ const configurationPrestate=await (async()=>{
+ if(input.domain!==0||nonceStorage.status!=='candidate')return {status:'unsupported' as const,configurationVerified:false as const};
+ const result:unknown=await client.request({method:'debug_traceTransaction',params:[input.hash,{tracer:'prestateTracer',tracerConfig:{diffMode:false},timeout:'10s'}]} as never);
+ const obj=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==='object'&&!Array.isArray(v);
+ if(!obj(result))throw Error('Invalid prestate');
+ const account=Object.entries(result).find(([key])=>key.toLowerCase()===identity.transmitter.toLowerCase())?.[1];
+ if(!obj(account)||!obj(account.storage))throw Error('Missing prestate storage');
+ const storage=account.storage;
+ const word=(key:string)=>{const v=Object.entries(storage).find(([k])=>k.toLowerCase()===key.toLowerCase())?.[1];if(typeof v!=='string'||!/^0x[0-9a-f]{64}$/i.test(v))throw Error('Missing storage word');return BigInt(v);};
+ const thresholdMatched=word('0x'+(4n).toString(16).padStart(64,'0'))===threshold;
+ const membershipMatched=recovered.signers.every(signer=>word(keccak256(encodeAbiParameters([{type:'address'},{type:'uint256'}],[signer,6n])))>0n);
+ const nonceUnused=word(nonceStorage.slot)===0n;
+ const implementationMatched=word('0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc')===BigInt('0xa30c41865729c248067704d4db9f38385cbe1186');
+ return {status:thresholdMatched&&membershipMatched&&nonceUnused&&implementationMatched?'candidate' as const:'mismatch' as const,thresholdMatched,membershipMatched,nonceUnused,implementationMatched,configurationVerified:false as const};
+ })().catch(()=>({status:'unavailable' as const,configurationVerified:false as const}));
  if(await client.getChainId()!==input.chainId||(await client.getBlock({blockNumber})).hash!==receipt.blockHash)throw Error('Historical observation changed');
- return {traceEvidence,nonceStorage,targetIndex,configurationStatus,blockLogBindingMatched:true as const,eventBinding,blockNumber,blockHash:receipt.blockHash,nonce,signers:recovered.signers,threshold,otherTransmitterActivity,otherTransmitterEvents,unrecognizedTransmitterEvents,intraBlockConfigurationExcluded:false as const,parentMembershipMatched:true as const,nonceUnusedAtParent:true as const,calldataMatched:true as const,nonceConsumed:true as const,blockEndMembershipMatched:true as const,attestationVerified:false as const,settlementVerified:false as const,retryAuthorized:false as const};
+ return {configurationPrestate,traceEvidence,nonceStorage,targetIndex,configurationStatus,blockLogBindingMatched:true as const,eventBinding,blockNumber,blockHash:receipt.blockHash,nonce,signers:recovered.signers,threshold,otherTransmitterActivity,otherTransmitterEvents,unrecognizedTransmitterEvents,intraBlockConfigurationExcluded:false as const,parentMembershipMatched:true as const,nonceUnusedAtParent:true as const,calldataMatched:true as const,nonceConsumed:true as const,blockEndMembershipMatched:true as const,attestationVerified:false as const,settlementVerified:false as const,retryAuthorized:false as const};
 }
 // End-of-block state is not transaction-index state; same-block configuration
 // changes must be excluded before authorizing settlement.
