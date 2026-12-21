@@ -1,0 +1,37 @@
+name: CCTP storage layout provenance
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/cctp-storage-layout.yml'
+permissions:
+  contents: read
+jobs:
+  layout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: circlefin/evm-cctp-contracts
+          ref: a92a2b4e7e6ef99bf0b05dca71780f5ec190e729
+          submodules: recursive
+          persist-credentials: false
+      - uses: foundry-rs/foundry-toolchain@v1
+      - name: Compile upstream storage layout
+        run: |
+          forge inspect src/v2/MessageTransmitterV2.sol:MessageTransmitterV2 storage-layout --json > layout.json
+          cat layout.json
+          python3 - <<'PY'
+          import json
+          layout=json.load(open('layout.json'))
+          entries={e['label']:e for e in layout['storage']}
+          for label,slot in [('signatureThreshold',4),('enabledAttesters',5),('usedNonces',29)]:
+              assert int(entries[label]['slot'])==slot, (label,entries[label])
+          types=layout['types']
+          outer=types[entries['enabledAttesters']['type']]
+          inner=types[outer['members'][0]['type']]
+          indexes=next(m for m in inner['members'] if m['label']=='_indexes')
+          assert int(outer['members'][0]['slot'])+int(indexes['slot'])==1
+          print('Upstream compiler layout matches candidate slots 4, 6, 29; deployed correspondence not established')
+          PY
