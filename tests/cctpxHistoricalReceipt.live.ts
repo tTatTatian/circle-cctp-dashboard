@@ -1,19 +1,21 @@
 import {destinationReceiptClients} from '../src/protocol/cctpxDestinationRpc';
 import {inspectCctpxDestinationReceipt} from '../src/protocol/cctpxDestinationReceipt';
-import {decodeFunctionData,parseAbi,getAddress,type Hex} from 'viem';
+import {decodeFunctionData,parseAbi,getAddress,keccak256,encodeAbiParameters,type Hex} from 'viem';
 import {decodeCctpxMessageBody} from '../src/protocol/cctpxMessage';
 import {mainnetEurcTokenId} from '../src/protocol/cctpxRegistry';
 import {inspectEurcDestination} from '../src/protocol/cctpxDestinationEvidence';
 import {inspectSourceMessage} from '../src/protocol/sourceReceipt';
 import {inspectHistoricalAttestation} from '../src/protocol/cctpxHistoricalAttestation';
 import {inspectCctpxAttestation} from '../src/protocol/cctpxAttestationEvidence';
-function summarizeTrace(result:unknown,address:string){
+function summarizeTrace(result:unknown,address:string,nonce:Hex){
  const object=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==='object'&&!Array.isArray(v);
  if(!object(result)||!object(result.pre)||!object(result.post))return {available:true,shapeValid:false,configurationVerified:false};
  const sides=[result.pre,result.post];
  const valid=sides.every(side=>Object.entries(side).every(([key,value])=>/^0x[0-9a-f]{40}$/i.test(key)&&object(value)&&(!('storage' in value)||(object(value.storage)&&Object.entries(value.storage).every(([slot,word])=>/^0x[0-9a-f]{64}$/i.test(slot)&&typeof word==='string'&&/^0x[0-9a-f]{64}$/i.test(word))))));
  const accounts=sides.map(side=>Object.entries(side).find(([key])=>key.toLowerCase()===address.toLowerCase())?.[1]);
- return {available:true,shapeValid:valid,accountCounts:sides.map(side=>Object.keys(side).length),transmitterPresent:accounts.map(Boolean),transmitterStorageSlots:accounts.map(account=>object(account)&&object(account.storage)?Object.keys(account.storage):[]),configurationVerified:false};
+ const slots=accounts.flatMap(account=>object(account)&&object(account.storage)?Object.keys(account.storage):[]);
+ const candidateMappingSlots=Array.from({length:256},(_,i)=>i).filter(i=>slots.some(slot=>slot.toLowerCase()===keccak256(encodeAbiParameters([{type:'bytes32'},{type:'uint256'}],[nonce,BigInt(i)])).toLowerCase()));
+ return {candidateMappingSlots,available:true,shapeValid:valid,accountCounts:sides.map(side=>Object.keys(side).length),transmitterPresent:accounts.map(Boolean),transmitterStorageSlots:accounts.map(account=>object(account)&&object(account.storage)?Object.keys(account.storage):[]),configurationVerified:false};
 }
 const transmitter=getAddress('0x81d40f21f12a8f0e3252bccb954d722d4c464b64');
 const sourceHashes:Hex[]=['0x1d2166edc1ff0265f41747f49b3089d4a4102e5f480f68ee95038566df955fd6','0x1f55542d8e73f30e9084528b17a80bb5f3175ad8001045fdb9778ee759712d59'];
@@ -36,7 +38,7 @@ async function main(){
  const sourceClients=destinationReceiptClients(6);
  const sourceBinding=await Promise.allSettled(sourceClients.clients.map(async sourceClient=>{const e=await inspectSourceMessage(sourceClient,{chainId:sourceClients.chainId,hash:sourceHashes[hashes.indexOf(hash)],transmitter,attestedMessage:message});return {matched:true,finalized:e.finalityVerified,block:e.blockNumber.toString()};}));
  const attesterEvidence=await inspectCctpxAttestation(client,{chainId,sourceDomain:6,destinationDomain:0,transmitter,message,attestation}).then(e=>({status:'candidate',signers:e.signers.length,authorization:false}),e=>({status:'unresolved',error:String(e)}));
- const traceCapability=await client.request({method:'debug_traceTransaction',params:[hash,{tracer:'prestateTracer',tracerConfig:{diffMode:true},timeout:'10s'}]} as never).then(result=>summarizeTrace(result,transmitter),()=>({available:false,configurationVerified:false}));
+ const traceCapability=await client.request({method:'debug_traceTransaction',params:[hash,{tracer:'prestateTracer',tracerConfig:{diffMode:true},timeout:'10s'}]} as never).then(result=>summarizeTrace(result,transmitter,('0x'+message.slice(26,90)) as Hex),()=>({available:false,configurationVerified:false}));
  const historicalAttestation=await inspectHistoricalAttestation(client,{hash,chainId,domain:0,message,attestation}).then(e=>({status:'candidate',protocolEventMatched:e.eventBinding.finalityVerified,protocolEventLogIndex:e.eventBinding.logIndex,block:e.blockNumber.toString(),blockHash:e.blockHash,signers:e.signers.length,threshold:e.threshold.toString(),nonceConsumed:e.nonceConsumed,nonceUnusedAtParent:e.nonceUnusedAtParent,parentMembershipMatched:e.parentMembershipMatched,otherTransmitterActivity:e.otherTransmitterActivity,otherTransmitterEvents:e.otherTransmitterEvents,unrecognizedTransmitterEvents:e.unrecognizedTransmitterEvents,intraBlockConfigurationExcluded:e.intraBlockConfigurationExcluded,calldataMatched:e.calldataMatched,blockEndMembershipMatched:e.blockEndMembershipMatched,authorization:false}),e=>({status:'unresolved',error:String(e)}));
  return {traceCapability,historicalAttestation,sourceBinding:sourceBinding.map(r=>r.status==='fulfilled'?r.value:{error:String(r.reason)}),attesterEvidence,delivery,amount:body.amount.toString(),fee:body.feeExecuted.toString(),expiration:body.expirationBlock.toString(),tokenMatched:true,authorization:false};
  }));
