@@ -1,3 +1,4 @@
+import {matchesTransactionPrestate} from './cctpxPrestatePolicy';
 import {inspectDestinationBinding} from './destinationBinding';
 import {classifyTransmitterEvent} from './cctpxTransmitterEvents';
 import {decodeFunctionData,parseAbi,keccak256,encodeAbiParameters,type PublicClient,type Hex} from 'viem';
@@ -113,7 +114,7 @@ export async function inspectHistoricalAttestation(client:PublicClient,input:{ha
  return {status:thresholdMatched&&membershipMatched&&nonceUnused&&storageLayoutAuthenticated&&boundaryStorageMatched?'candidate' as const:'mismatch' as const,thresholdMatched,membershipMatched,nonceUnused,implementationMatched,traceCodeMatched,boundaryStorageMatched,storageLayoutAuthenticated,configurationVerified:false as const};
  })().catch(()=>({status:'unavailable' as const,configurationVerified:false as const}));
  if(await client.getChainId()!==input.chainId||(await client.getBlock({blockNumber})).hash!==receipt.blockHash)throw Error('Historical observation changed');
- const transactionPrestateMatched=transactionIndexMatched&&configurationPrestate.status==='candidate'&&nonceStorage.status==='candidate'&&traceEvidence.status==='candidate'&&unrecognizedTransmitterEvents===0;
+ const transactionPrestateMatched=matchesTransactionPrestate({transactionIndexMatched,configurationStatus:configurationPrestate.status,nonceStatus:nonceStorage.status,traceStatus:traceEvidence.status,unrecognizedTransmitterEvents});
  // RPC trace corroboration is not an independent execution proof.
  return {transactionPrestateMatched,configurationPrestate,traceEvidence,nonceStorage,targetIndex,transactionIndexMatched,configurationStatus,blockLogBindingMatched:true as const,eventBinding,blockNumber,blockHash:receipt.blockHash,nonce,signers:recovered.signers,threshold,otherTransmitterActivity,otherTransmitterEvents,unrecognizedTransmitterEvents,intraBlockConfigurationExcluded:false as const,parentMembershipMatched:true as const,nonceUnusedAtParent:true as const,calldataMatched:true as const,nonceConsumed:true as const,blockEndMembershipMatched:true as const,attestationVerified:false as const,settlementVerified:false as const,retryAuthorized:false as const};
 }
