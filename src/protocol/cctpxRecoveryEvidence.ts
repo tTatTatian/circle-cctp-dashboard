@@ -33,6 +33,10 @@ export async function inspectJournalEurcEvidence(id:string,provider:EIP1193Provi
  if(record.destinationTx&&destinationReceipt.status==='observed'){
  const config=destinationReceiptClients(destination);
  for(const rpc of config.clients){
+ // Never combine partial evidence from different RPC attempts.
+ destinationMessage={status:'unresolved'};
+ historicalAttestation={status:'unresolved'};
+ tokenDelivery={status:'unresolved'};
  try{const candidate=await inspectDestinationMessage(rpc,{hash:record.destinationTx as Hex,chainId:config.chainId,domain:destination,sourceMessage:evidence.sourceMessage});
  destinationMessage={status:'candidate',nonce:candidate.nonce};
  historicalAttestation=await inspectHistoricalAttestation(rpc,{hash:record.destinationTx as Hex,chainId:config.chainId,domain:destination,message:candidate.message,attestation:candidate.attestation}).then(evidence=>({status:'candidate' as const,evidence}),()=>({status:'unresolved' as const}));
@@ -41,7 +45,7 @@ export async function inspectJournalEurcEvidence(id:string,provider:EIP1193Provi
  if(deployment&&body.tokenId===registry.tokenId&&body.destinationAddress===getAddress(saved.review.recipient)&&body.feeExecuted===0n&&body.expirationBlock===0n){
  tokenDelivery=await inspectEurcDestination(rpc,{chainId:config.chainId,hash:record.destinationTx as Hex,token:getAddress(deployment.tokenAddress),recipient:body.destinationAddress,expectedAmount:body.amount}).then(delivery=>delivery.finalityVerified&&delivery.blockHash===candidate.blockHash?{status:'candidate' as const,evidence:delivery}:{status:'unresolved' as const},()=>({status:'unresolved' as const}));
  }
- if(historicalAttestation.status==='candidate'&&tokenDelivery.status==='candidate')break;}catch{/* Unsupported message or unavailable evidence remains unresolved. */}
+ if(historicalAttestation.status==='candidate'&&tokenDelivery.status==='candidate'&&historicalAttestation.evidence?.blockHash===candidate.blockHash&&historicalAttestation.evidence?.nonce===candidate.nonce)break;}catch{/* Unsupported message or unavailable evidence remains unresolved. */}
  }
  }
  const consolidatedCandidate=historicalAttestation.status==='candidate'&&tokenDelivery.status==='candidate'&&destinationMessage.status==='candidate'&&historicalAttestation.evidence?.blockHash===tokenDelivery.evidence?.blockHash&&historicalAttestation.evidence?.nonce===destinationMessage.nonce;
