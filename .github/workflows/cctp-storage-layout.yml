@@ -35,3 +35,38 @@ jobs:
           assert int(outer['members'][0]['slot'])+int(indexes['slot'])==1
           print('Upstream compiler layout matches candidate slots 4, 6, 29; deployed correspondence not established')
           PY
+      - name: Compare compiled runtime with deployed implementation
+        run: |
+          forge build
+          python3 - <<'PY'
+          import json, pathlib
+          files=list(pathlib.Path('out').glob('**/MessageTransmitterV2.json'))
+          assert len(files)==1, files
+          artifact=json.loads(files[0].read_text())
+          runtime=artifact['deployedBytecode']
+          code=bytearray.fromhex(runtime['object'].removeprefix('0x'))
+          refs=runtime.get('immutableReferences',{})
+          print('Immutable references:',json.dumps(refs))
+          pathlib.Path('compiled-runtime.hex').write_text('0x'+code.hex())
+          pathlib.Path('immutable-refs.json').write_text(json.dumps(refs))
+          PY
+          cast code 0xa30c41865729c248067704d4db9f38385cbe1186 --rpc-url https://ethereum.drpc.org --block 26644102 > deployed-runtime.hex
+          test "$(cast keccak "$(cat deployed-runtime.hex)")" = 0x297080a27a2eac52d1be79af05bfa640a70b9dbc80f68fbb9e8db530e44924fd
+          python3 - <<'PY'
+          import json
+          a=bytearray.fromhex(open('compiled-runtime.hex').read().strip()[2:])
+          b=bytearray.fromhex(open('deployed-runtime.hex').read().strip()[2:])
+          refs=json.load(open('immutable-refs.json'))
+          print('Runtime lengths:',len(a),len(b))
+          for ranges in refs.values():
+              for r in ranges:
+                  start,end=r['start'],r['start']+r['length']
+                  assert end<=len(a) and end<=len(b)
+                  a[start:end]=b[start:end]
+          print('Exact runtime match after immutable substitution:',a==b)
+          def executable(code):
+              size=int.from_bytes(code[-2:],'big')
+              assert 0<size<len(code)-2
+              return code[:-size-2]
+          print('Executable match excluding metadata:',executable(a)==executable(b))
+          PY
