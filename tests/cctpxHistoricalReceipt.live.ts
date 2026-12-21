@@ -1,3 +1,4 @@
+import {recoverCctpxAttestationSigners} from '../src/protocol/cctpxAttestationSignatures';
 import {destinationReceiptClients} from '../src/protocol/cctpxDestinationRpc';
 import {inspectCctpxDestinationReceipt} from '../src/protocol/cctpxDestinationReceipt';
 import {decodeFunctionData,parseAbi,getAddress,keccak256,encodeAbiParameters,type Hex} from 'viem';
@@ -43,6 +44,7 @@ async function main(){
  const traceCapability=await client.request({method:'debug_traceTransaction',params:[hash,{tracer:'prestateTracer',tracerConfig:{diffMode:true},timeout:'10s'}]} as never).then(result=>summarizeTrace(result,transmitter,('0x'+message.slice(26,90)) as Hex),()=>({available:false,configurationVerified:false}));
  const nonceSlot=keccak256(encodeAbiParameters([{type:'bytes32'},{type:'uint256'}],[('0x'+message.slice(26,90)) as Hex,29n]));
  const nonceStorage=await (async()=>{if(tx.blockNumber===null||tx.blockNumber===0n)throw Error('Missing historical block');const before=await client.getStorageAt({address:transmitter,slot:nonceSlot,blockNumber:tx.blockNumber-1n});const after=await client.getStorageAt({address:transmitter,slot:nonceSlot,blockNumber:tx.blockNumber});return {before,after,transitionMatched:before!==undefined&&after!==undefined&&BigInt(before)===0n&&BigInt(after)===1n,configurationVerified:false};})().catch(()=>({transitionMatched:false,configurationVerified:false}));
+ const recoveredForTrace=await recoverCctpxAttestationSigners(message,attestation);
  const accessTrace=await client.request({method:'debug_traceTransaction',params:[hash,{tracer:'prestateTracer',tracerConfig:{diffMode:false},timeout:'10s'}]} as never).then((result:unknown)=>{
  const obj=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==='object'&&!Array.isArray(v);
  if(!obj(result))return {status:'invalid',configurationVerified:false};
@@ -50,7 +52,9 @@ async function main(){
  if(!obj(account)||!obj(account.storage))return {status:'unresolved',configurationVerified:false};
  const entries=Object.entries(account.storage);
  if(!entries.every(([key,value])=>/^0x[0-9a-f]{64}$/i.test(key)&&typeof value==='string'&&/^0x[0-9a-f]{64}$/i.test(value)))return {status:'invalid',configurationVerified:false};
- return {status:'candidate',storage:account.storage,configurationVerified:false};
+ const membershipCandidates=recoveredForTrace.signers.map(signer=>({signer,mappings:Array.from({length:256},(_,i)=>i).flatMap(i=>{const key=keccak256(encodeAbiParameters([{type:'address'},{type:'uint256'}],[signer,BigInt(i)]));const entry=entries.find(([slot])=>slot.toLowerCase()===key.toLowerCase());return entry?[{slot:i,key,value:entry[1]}]:[];})}));
+ const thresholdCandidates=entries.filter(([key,value])=>BigInt(key)<256n&&BigInt(String(value))===BigInt(recoveredForTrace.signers.length)).map(([key])=>Number(BigInt(key)));
+ return {status:'candidate',membershipCandidates,thresholdCandidates,storage:account.storage,configurationVerified:false};
  },()=>({status:'unavailable',configurationVerified:false}));
  const historicalAttestation=await inspectHistoricalAttestation(client,{hash,chainId,domain:0,message,attestation}).then(e=>({status:'candidate',integratedNonceStorage:e.nonceStorage,integratedTraceEvidence:e.traceEvidence,protocolEventMatched:e.eventBinding.finalityVerified,protocolEventLogIndex:e.eventBinding.logIndex,block:e.blockNumber.toString(),blockHash:e.blockHash,signers:e.signers.length,threshold:e.threshold.toString(),nonceConsumed:e.nonceConsumed,nonceUnusedAtParent:e.nonceUnusedAtParent,parentMembershipMatched:e.parentMembershipMatched,otherTransmitterActivity:e.otherTransmitterActivity,otherTransmitterEvents:e.otherTransmitterEvents,unrecognizedTransmitterEvents:e.unrecognizedTransmitterEvents,intraBlockConfigurationExcluded:e.intraBlockConfigurationExcluded,calldataMatched:e.calldataMatched,blockEndMembershipMatched:e.blockEndMembershipMatched,authorization:false}),e=>({status:'unresolved',error:String(e)}));
  return {accessTrace,nonceStorage,traceCapability,historicalAttestation,sourceBinding:sourceBinding.map(r=>r.status==='fulfilled'?r.value:{error:String(r.reason)}),attesterEvidence,delivery,amount:body.amount.toString(),fee:body.feeExecuted.toString(),expiration:body.expirationBlock.toString(),tokenMatched:true,authorization:false};
