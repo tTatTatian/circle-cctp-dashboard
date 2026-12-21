@@ -58,11 +58,19 @@ jobs:
           b=bytearray.fromhex(open('deployed-runtime.hex').read().strip()[2:])
           refs=json.load(open('immutable-refs.json'))
           print('Runtime lengths:',len(a),len(b))
+          assert len(a)==len(b)
+          immutable_values=[]
           for ranges in refs.values():
+              values={int.from_bytes(b[r['start']:r['start']+r['length']],'big') for r in ranges}
+              assert len(values)==1, values
+              immutable_values.extend(values)
               for r in ranges:
                   start,end=r['start'],r['start']+r['length']
                   assert end<=len(a) and end<=len(b)
                   a[start:end]=b[start:end]
+          assert sorted(immutable_values)==[0,1], immutable_values
+          assert a==b, 'Exact normalized runtime mismatch'
+          print('Ethereum domain and message version immutable values verified:',immutable_values)
           print('Exact runtime match after immutable substitution:',a==b)
           def executable(code):
               size=int.from_bytes(code[-2:],'big')
