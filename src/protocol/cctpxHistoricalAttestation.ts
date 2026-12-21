@@ -88,10 +88,23 @@ export async function inspectHistoricalAttestation(client:PublicClient,input:{ha
  const implementationCode=obj(implementationAccount)?implementationAccount.code:undefined;
  const traceCodeMatched=typeof implementationCode==='string'&&/^0x(?:[0-9a-f]{2})+$/i.test(implementationCode)&&keccak256(implementationCode as Hex)==='0x297080a27a2eac52d1be79af05bfa640a70b9dbc80f68fbb9e8db530e44924fd';
  const thresholdMatched=word('0x'+(4n).toString(16).padStart(64,'0'))===threshold;
- const membershipMatched=recovered.signers.every(signer=>word(keccak256(encodeAbiParameters([{type:'address'},{type:'uint256'}],[signer,6n])))>0n);
+ const membershipIndexes=recovered.signers.map(signer=>word(keccak256(encodeAbiParameters([{type:'address'},{type:'uint256'}],[signer,6n]))));
+ const membershipMatched=membershipIndexes.every(index=>index>0n)&&new Set(membershipIndexes).size===membershipIndexes.length;
+ // Cross-check candidate layout against the public getters at both canonical block boundaries.
+ const thresholdSlot=('0x'+(4n).toString(16).padStart(64,'0')) as Hex;
+ let boundaryStorageMatched=true;
+ for(const height of [blockNumber-1n,blockNumber]){
+ const thresholdWord=await client.getStorageAt({address:identity.transmitter,slot:thresholdSlot,blockNumber:height});
+ if(!thresholdWord||BigInt(thresholdWord)!==threshold)boundaryStorageMatched=false;
+ for(let i=0;i<recovered.signers.length;i++){
+ const slot=keccak256(encodeAbiParameters([{type:'address'},{type:'uint256'}],[recovered.signers[i],6n]));
+ const value=await client.getStorageAt({address:identity.transmitter,slot,blockNumber:height});
+ if(!value||BigInt(value)!==membershipIndexes[i])boundaryStorageMatched=false;
+ }
+ }
  const nonceUnused=word(nonceStorage.slot)===0n;
  const implementationMatched=word('0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc')===BigInt('0xa30c41865729c248067704d4db9f38385cbe1186');
- return {status:thresholdMatched&&membershipMatched&&nonceUnused&&implementationMatched&&traceCodeMatched?'candidate' as const:'mismatch' as const,thresholdMatched,membershipMatched,nonceUnused,implementationMatched,traceCodeMatched,configurationVerified:false as const};
+ return {status:thresholdMatched&&membershipMatched&&nonceUnused&&implementationMatched&&traceCodeMatched&&boundaryStorageMatched?'candidate' as const:'mismatch' as const,thresholdMatched,membershipMatched,nonceUnused,implementationMatched,traceCodeMatched,boundaryStorageMatched,configurationVerified:false as const};
  })().catch(()=>({status:'unavailable' as const,configurationVerified:false as const}));
  if(await client.getChainId()!==input.chainId||(await client.getBlock({blockNumber})).hash!==receipt.blockHash)throw Error('Historical observation changed');
  return {configurationPrestate,traceEvidence,nonceStorage,targetIndex,configurationStatus,blockLogBindingMatched:true as const,eventBinding,blockNumber,blockHash:receipt.blockHash,nonce,signers:recovered.signers,threshold,otherTransmitterActivity,otherTransmitterEvents,unrecognizedTransmitterEvents,intraBlockConfigurationExcluded:false as const,parentMembershipMatched:true as const,nonceUnusedAtParent:true as const,calldataMatched:true as const,nonceConsumed:true as const,blockEndMembershipMatched:true as const,attestationVerified:false as const,settlementVerified:false as const,retryAuthorized:false as const};
