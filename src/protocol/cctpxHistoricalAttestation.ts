@@ -1,6 +1,6 @@
 import {inspectDestinationBinding} from './destinationBinding';
 import {classifyTransmitterEvent} from './cctpxTransmitterEvents';
-import {decodeFunctionData,parseAbi,type PublicClient,type Hex} from 'viem';
+import {decodeFunctionData,parseAbi,keccak256,encodeAbiParameters,type PublicClient,type Hex} from 'viem';
 import {verifyCctpxDestinationTransmitter} from './cctpxContractIdentity';
 import {recoverCctpxAttestationSigners} from './cctpxAttestationSignatures';
 import {inspectCctpxDestinationReceipt} from './cctpxDestinationReceipt';
@@ -51,8 +51,17 @@ export async function inspectHistoricalAttestation(client:PublicClient,input:{ha
  if(prior!==0n)throw Error('Nonce already consumed before destination block');
  const consumed=await client.readContract({...read,functionName:'usedNonces',args:[nonce]});
  if(consumed!==1n)throw Error('Nonce not consumed at receipt block');
+ // Slot 29 is an empirically correlated Ethereum candidate, not an authenticated layout.
+ const nonceStorage=await (async()=>{
+ if(input.domain!==0)return {status:'unsupported' as const,configurationVerified:false as const};
+ const slot=keccak256(encodeAbiParameters([{type:'bytes32'},{type:'uint256'}],[nonce,29n]));
+ const before=await client.getStorageAt({address:identity.transmitter,slot,blockNumber:blockNumber-1n});
+ const after=await client.getStorageAt({address:identity.transmitter,slot,blockNumber});
+ if(!before||!after||BigInt(before)!==prior||BigInt(after)!==consumed)return {status:'mismatch' as const,configurationVerified:false as const};
+ return {status:'candidate' as const,slot,before,after,configurationVerified:false as const};
+ })().catch(()=>({status:'unavailable' as const,configurationVerified:false as const}));
  if(await client.getChainId()!==input.chainId||(await client.getBlock({blockNumber})).hash!==receipt.blockHash)throw Error('Historical observation changed');
- return {targetIndex,configurationStatus,blockLogBindingMatched:true as const,eventBinding,blockNumber,blockHash:receipt.blockHash,nonce,signers:recovered.signers,threshold,otherTransmitterActivity,otherTransmitterEvents,unrecognizedTransmitterEvents,intraBlockConfigurationExcluded:false as const,parentMembershipMatched:true as const,nonceUnusedAtParent:true as const,calldataMatched:true as const,nonceConsumed:true as const,blockEndMembershipMatched:true as const,attestationVerified:false as const,settlementVerified:false as const,retryAuthorized:false as const};
+ return {nonceStorage,targetIndex,configurationStatus,blockLogBindingMatched:true as const,eventBinding,blockNumber,blockHash:receipt.blockHash,nonce,signers:recovered.signers,threshold,otherTransmitterActivity,otherTransmitterEvents,unrecognizedTransmitterEvents,intraBlockConfigurationExcluded:false as const,parentMembershipMatched:true as const,nonceUnusedAtParent:true as const,calldataMatched:true as const,nonceConsumed:true as const,blockEndMembershipMatched:true as const,attestationVerified:false as const,settlementVerified:false as const,retryAuthorized:false as const};
 }
 // End-of-block state is not transaction-index state; same-block configuration
 // changes must be excluded before authorizing settlement.
