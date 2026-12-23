@@ -25,5 +25,8 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "tsx": "^4.20.0"
+  },
+  "overrides": {
+    "toml": "5.0.1"
   }
 }
