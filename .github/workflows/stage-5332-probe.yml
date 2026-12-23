@@ -63,3 +63,18 @@ jobs:
         with:
           name: archive-rpc-probe
           path: archive-rpc-probe.json
+  source-proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - run: npx --no-install tsx tests/stage5332SourceProof.live.ts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: source-proof-candidates
+          path: source-proof-candidates.json
