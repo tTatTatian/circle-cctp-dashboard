@@ -14,3 +14,5 @@ Read-only probe run 51367075328, artifact 17676642524: dRPC Ethereum returned bo
 
 ## Stage 5.333
 Existing-hash inspection does not require a wallet connection or switch. Alchemy and Tenderly are added to receipt-only diagnostics, never to the full historical proof quorum. A finalized receipt is not settlement authorization. The stage 5.332 public RPC probe (run 51369947427) observed matching Ethereum receipts via Alchemy, dRPC and Tenderly, but Alchemy rejected historical debug methods (HTTP 401) and Tenderly rate-limited them (HTTP 429). The Base historical calls were also unavailable at the tested free endpoints. No private endpoints or funds were used.
+
+Scoped UUID 11.1.1 override for Jayson passed actual loopback JSON-RPC, Circle/Solana compatibility imports, tests and build in run 51370596564. The resulting lockfile changed exactly one package version. Probe audit: 16 findings (13 low, 3 moderate, 0 high, 0 critical); the count varies with npm advisories and transitive classifications. The incompatible stream-json upgrade remains excluded.
