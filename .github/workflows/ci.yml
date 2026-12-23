@@ -15,6 +15,17 @@ jobs:
         with:
           node-version: '22'
       - run: npm install --no-audit --no-fund
+      - name: Record dependency inventory and runtime advisories
+        run: |
+          npm ls --depth=0
+          npm audit --omit=dev --json > npm-audit.json || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dependency-evidence
+          path: |
+            npm-audit.json
+            package-lock.json
+          if-no-files-found: error
       - name: Inspect installed Circle CCTPx definitions
         run: |
           npm ls @circle-fin/bridge-kit @circle-fin/provider-cctpx || true

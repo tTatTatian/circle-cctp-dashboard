@@ -1,8 +1,9 @@
+import {recoverInterruptedDestination} from './cctpxInterruptedDestination';
 import {recoverInterruptedSource} from './cctpxInterruptedSource';
 import {destinationReceiptClients} from './cctpxDestinationRpc';
 import {readOnlyRecoveryProvider} from './cctpxReadOnlyProvider';
 import {CCTPXBridgingProvider} from '@circle-fin/bridge-kit';
-import type {EIP1193Provider} from 'viem';
+import type {EIP1193Provider,Hex} from 'viem';
 import {inspectWalletBatch} from './cctpxBatch';
 import {TransferJournal} from './journal';
 import {withRecoveryLock} from './recoveryLock';
@@ -60,7 +61,27 @@ export async function inspectEurcRecovery(id:string,provider?:EIP1193Provider){
    }catch(e){recoveryIssue=e instanceof Error?e.message:String(e);}
   }
  }
- return {id,batch,recoveredSourceTx,recoveryIssue,decision:classifyCctpxSubmission({sourceTx:record.sourceTx??recoveredSourceTx,batchId,outstanding,success:result?.state==='success'}),outstanding,replacementAllowed:false as const,retryAuthorized:false as const};
+ let recoveredDestinationTx:string|undefined;
+ const knownSource=record.sourceTx??recoveredSourceTx;
+ if(knownSource&&!record.destinationTx&&['submitted','recovery-required'].includes(record.state)){
+  try{
+   const forwardEvent=JSON.parse(storage.getItem('circle-cctpx-forward:'+id)??'null');
+   const forwardSteps=steps.filter(s=>s.name==='forward');
+   if(forwardSteps.length>1)throw Error('Ambiguous SDK forward steps');
+   const forward=forwardSteps[0] as {transactionHash?:string;txHash?:string}|undefined;
+   const hashes=[forwardEvent?.transactionHash,forward?.transactionHash,forward?.txHash].filter(h=>h!==undefined&&h!==null);
+   if(hashes.length&&hashes.some(h=>typeof h!=='string'||!/^0x[0-9a-f]{64}$/i.test(h)))throw Error('Invalid forward hash');
+   const candidates=[...new Set<string>(hashes.map(h=>h.toLowerCase()))];
+   if(candidates.length>1)throw Error('Conflicting destination hashes');
+   if(candidates.length===1){
+    const verified=await recoverInterruptedDestination({wallet:intent.review.wallet,recipient:intent.review.recipient,amount:intent.review.amount,source:intent.route.source,destination:intent.route.destination},knownSource.toLowerCase() as Hex,candidates[0] as Hex);
+    const fresh=journal.list().find(r=>r.id===id);
+    if(!fresh||fresh.state!==record.state||fresh.sourceTx!==knownSource||fresh.destinationTx||storage.getItem('circle-mainnet-intent:'+id)!==rawIntent)throw Error('Journal changed during destination recovery');
+    journal.recordHash(id,'destinationTx',verified);recoveredDestinationTx=verified;
+   }
+  }catch(e){recoveryIssue=e instanceof Error?e.message:String(e);}
+ }
+ return {id,batch,recoveredSourceTx,recoveredDestinationTx,recoveryIssue,decision:classifyCctpxSubmission({sourceTx:record.sourceTx??recoveredSourceTx,batchId,outstanding,success:result?.state==='success'}),outstanding,replacementAllowed:false as const,retryAuthorized:false as const};
  });
 }
 // Inspection only: never calls bridge or retry. Batch-only results require

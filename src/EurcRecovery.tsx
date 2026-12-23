@@ -1,3 +1,5 @@
+import {inspectAndPollCctpx} from './protocol/cctpxVerifiedPoll';
+import {destinationReceiptClients} from './protocol/cctpxDestinationRpc';
 import {useState,useEffect,useRef,useCallback} from 'react';
 import type {EIP1193Provider} from 'viem';
 import {TransferJournal} from './protocol/journal';
@@ -7,6 +9,27 @@ export function EurcRecovery(){
  const [status,setStatus]=useState('');
  const [results,setResults]=useState<{id:string;state:string;sourceTx?:string;destinationTx?:string;candidate?:boolean;authenticated?:boolean;settlementCandidate?:boolean;checks?:{label:string;matched:boolean}[];detail:unknown}[]>([]);
  const [busy,setBusy]=useState(false);
+ const [settling,setSettling]=useState<string|null>(null);
+ async function settle(id:string){
+ if(running.current||settling)return;
+ setSettling(id);running.current=true;
+ try{await new TransferJournal(window.localStorage,'mainnet').settleAuthenticatedEurc(id);setStatus('RPC-corroborated local EURC settlement recorded. No transaction was submitted.');setResults(old=>old.filter(r=>r.id!==id));}
+ catch(e){setStatus(e instanceof Error?e.message:'Settlement verification unavailable');}
+ finally{running.current=false;setSettling(null);}
+ }
+ async function poll(id:string){
+ if(running.current||settling)return;
+ setSettling(id);running.current=true;
+ try{
+  const provider=(window as Window & {ethereum?:EIP1193Provider}).ethereum;
+  if(!provider)throw Error('Open in the original wallet browser');
+  const saved=JSON.parse(localStorage.getItem('circle-mainnet-intent:'+id)??'null');
+  const source=destinationReceiptClients(saved.route.source).clients[0],destination=destinationReceiptClients(saved.route.destination).clients[0];
+  const result=await inspectAndPollCctpx(source,destination,provider,id);
+  setStatus(result.decision==='polled'?'Forward-only SDK recovery returned. Inspect updated evidence; no new burn authorized.':result.decision==='await-attestation'?'Awaiting Circle attestation.':'Destination nonce consumed — inspect existing delivery.');
+ }catch(e){setStatus(e instanceof Error?e.message:'Forward recovery unavailable');}
+ finally{running.current=false;setSettling(null);}
+ }
  const running=useRef(false);
  const queued=useRef(false);
  const inspect=useCallback(async()=>{
@@ -30,12 +53,12 @@ export function EurcRecovery(){
  try{const observed=await inspectJournalEurcEvidence(record.id,provider);evidence=observed;candidate=observed.consolidatedCandidate;authenticated=observed.authenticatedCandidate;settlementCandidate=observed.settlementPolicy.candidate;checks=[{label:'Source intent',matched:observed.intentMatched},{label:'Token registry',matched:observed.registryMatched},{label:'Destination message candidate',matched:observed.destinationMessage.status==='candidate'},{label:'Historical attestation candidate',matched:observed.historicalAttestation.status==='candidate'},{label:'Finalized token delivery candidate',matched:observed.tokenDelivery.status==='candidate'},{label:'Authenticated historical evidence candidate',matched:authenticated},{label:'Journal-bound settlement candidate',matched:settlementCandidate},{label:'Settlement authorized',matched:observed.settlementPolicy.settlementAuthorized}];}
  catch(e){evidence={status:'inspection-required',reason:e instanceof Error?e.message:String(e)};}
  }
- results.push({id:record.id,state:record.state,sourceTx:record.sourceTx??inspection.recoveredSourceTx,destinationTx:record.destinationTx,candidate,authenticated,settlementCandidate,checks,detail:{inspection,evidence}});
+ results.push({id:record.id,state:record.state,sourceTx:record.sourceTx??inspection.recoveredSourceTx,destinationTx:record.destinationTx??inspection.recoveredDestinationTx,candidate,authenticated,settlementCandidate,checks,detail:{inspection,evidence}});
  }catch(e){results.push({id:record.id,state:record.state,sourceTx:record.sourceTx,detail:{status:'inspection-required',reason:e instanceof Error?e.message:String(e)}});}
  }
  setResults(results);setStatus(results.length?'Read-only inspection completed.':'No recoverable EURC transfers on this device.');
  }catch(e){setResults([]);setStatus(e instanceof Error?e.message:'Recovery inspection failed');}finally{running.current=false;setBusy(false);if(queued.current){queued.current=false;void inspect();}}
  },[]);
  useEffect(()=>{void inspect();const refresh=()=>{if(document.visibilityState==='visible')void inspect();};const timer=window.setInterval(()=>{if(!running.current)refresh();},120000);window.addEventListener('focus',refresh);window.addEventListener('circle-history-refresh',refresh);return()=>{window.clearInterval(timer);window.removeEventListener('focus',refresh);window.removeEventListener('circle-history-refresh',refresh);};},[inspect]);
- return <div><h3>EURC recovery</h3><p>Automatically inspect existing transfers and wallet batches while the dashboard is visible. Verified source transaction hashes may be recovered into local history. No new transfer is submitted. Forward retry remains disabled pending trusted on-chain verification.</p><button disabled={busy} onClick={inspect}>{busy?'Inspecting…':'Inspect EURC recovery'}</button>{status&&<p role="status">{status}</p>}{results.map(record=><article className="quote-card" key={record.id}><div className="quote-caption">EURC · Mainnet recovery history</div><h4>{record.state}</h4><p style={{overflowWrap:'anywhere'}}>{record.id}</p>{record.sourceTx&&<p style={{overflowWrap:'anywhere'}}>Source transaction: {record.sourceTx}</p>}{record.destinationTx&&<p style={{overflowWrap:'anywhere'}}>Destination transaction: {record.destinationTx}</p>}<p role="status">{record.settlementCandidate?'Journal-bound settlement candidate matched — final authorization pending.':record.authenticated?'Authenticated evidence matched — final settlement authorization pending.':record.candidate?'Delivery evidence matched — settlement verification pending.':'Recovery evidence incomplete or unresolved.'}</p>{record.checks&&<ul>{record.checks.map(check=><li key={check.label}>{check.label}: {check.matched?'Matched':'Pending or unresolved'}</li>)}</ul>}<details><summary>Read-only recovery evidence</summary><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{JSON.stringify(record.detail,(_key,value)=>typeof value==='bigint'?value.toString():value,2)}</pre></details><p>Retry not authorized. No settlement inferred.</p></article>)}</div>;
+ return <div><h3>EURC recovery</h3><p>Automatically inspect existing transfers and wallet batches while the dashboard is visible. Verified source transaction hashes may be recovered into local history. No new transfer is submitted. Forward polling requires fresh trusted on-chain verification and an explicit button press.</p><button disabled={busy||settling!==null} onClick={inspect}>{busy?'Inspecting…':'Inspect EURC recovery'}</button>{status&&<p role="status">{status}</p>}{results.map(record=><article className="quote-card" key={record.id}><div className="quote-caption">EURC · Mainnet recovery history</div><h4>{record.state}</h4><p style={{overflowWrap:'anywhere'}}>{record.id}</p>{record.sourceTx&&<p style={{overflowWrap:'anywhere'}}>Source transaction: {record.sourceTx}</p>}{record.destinationTx&&<p style={{overflowWrap:'anywhere'}}>Destination transaction: {record.destinationTx}</p>}<p role="status">{record.settlementCandidate?'Journal-bound settlement candidate matched — final authorization pending.':record.authenticated?'Authenticated evidence matched — final settlement authorization pending.':record.candidate?'Delivery evidence matched — settlement verification pending.':'Recovery evidence incomplete or unresolved.'}</p>{record.checks&&<ul>{record.checks.map(check=><li key={check.label}>{check.label}: {check.matched?'Matched':'Pending or unresolved'}</li>)}</ul>}<details><summary>Read-only recovery evidence</summary><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{JSON.stringify(record.detail,(_key,value)=>typeof value==='bigint'?value.toString():value,2)}</pre></details>{record.sourceTx&&!record.destinationTx&&<button disabled={busy||settling!==null} onClick={()=>void poll(record.id)}>Resume verified forward polling (no wallet signing)</button>}{record.sourceTx&&record.destinationTx&&<button disabled={busy||settling!==null} onClick={()=>void settle(record.id)}>{settling===record.id?'Verifying independent evidence…':'Verify and reconcile local settlement'}</button>}<p>No retry or new transfer is authorized by this inspection.</p></article>)}</div>;
 }

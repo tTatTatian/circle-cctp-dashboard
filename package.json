@@ -12,7 +12,7 @@
   "dependencies": {
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "@circle-fin/bridge-kit": "^1.16.0",
+    "@circle-fin/bridge-kit": "1.17.7",
     "@circle-fin/adapter-viem-v2": "^1.19.2",
     "viem": "^2.57.5",
     "@circle-fin/adapter-solana-kit": "^1.5.4",

@@ -1,4 +1,4 @@
-import {BridgeKit} from '@circle-fin/bridge-kit';
+import {BridgeKit,CCTPXBridgingProvider} from '@circle-fin/bridge-kit';
 import {getAddress,type EIP1193Provider} from 'viem';
 import {connectBrowserWallet} from './walletQuote';
 import {readOnlyRecoveryProvider} from './cctpxReadOnlyProvider';
@@ -16,6 +16,10 @@ export async function pollCctpxRetry(result:Result,provider:EIP1193Provider,wall
  }))throw new Error('Inspect existing destination evidence before retry');
  const failed=result.steps.filter(s=>s.state==='error');
  if(!failed.length||failed.some(s=>!['fetchAttestation','forward'].includes(s.name)))throw new Error('Not forward-only');
+ const protocol=new CCTPXBridgingProvider();
+ if(!await protocol.hasOutstandingTransfer(result)||!protocol.supportsRetry(result))throw Error('No resumable forward-only transfer');
+ const analysis=protocol.analyzeStepsForRetry(result.steps);
+ if(analysis.continuationStep!=='fetchAttestation'&&analysis.continuationStep!=='forward')throw Error('SDK would resume outside the forward-only boundary');
  const {address,adapter}=await connectBrowserWallet(readOnlyRecoveryProvider(provider));
  if(getAddress(address)!==getAddress(wallet))throw new Error('Wallet mismatch');
  return new BridgeKit().retry(result,{from:adapter,to:adapter});
