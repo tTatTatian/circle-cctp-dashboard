@@ -29,9 +29,12 @@ jobs:
           assert.equal(req('uuid/package.json').version,'11.1.1');
           assert.equal(typeof req('uuid').v4,'function');
           const server=new jayson.Server({echo(args,cb){cb(null,args[0]);}});
-          const client=new jayson.Client(server);
-          client.request('echo',['ok'],(err,res)=>{
-            assert.ifError(err);assert.equal(res.result,'ok');assert.match(res.id,/^[0-9a-f-]{36}$/);
+          const http=server.http();
+          http.listen(0,'127.0.0.1',()=>{
+            const client=jayson.Client.http({hostname:'127.0.0.1',port:http.address().port});
+            client.request('echo',['ok'],(err,res)=>{
+              try{assert.ifError(err);assert.equal(res.result,'ok');assert.match(res.id,/^[0-9a-f-]{36}$/);}finally{http.close();}
+            });
           });
           assert.equal(typeof require('@coral-xyz/anchor').Program,'function');
           assert.equal(typeof require('@solana/web3.js').PublicKey,'function');
