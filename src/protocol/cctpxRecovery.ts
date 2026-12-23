@@ -1,7 +1,7 @@
 import {recoverInterruptedDestination} from './cctpxInterruptedDestination';
 import {requireMatchingSource} from './cctpxVerifiedSource';
 import {recoverInterruptedSource} from './cctpxInterruptedSource';
-import {destinationReceiptClients} from './cctpxDestinationRpc';
+import {destinationReceiptClients,inspectConfiguredDestinationReceipt} from './cctpxDestinationRpc';
 import {readOnlyRecoveryProvider} from './cctpxReadOnlyProvider';
 import {CCTPXBridgingProvider} from '@circle-fin/bridge-kit';
 import type {EIP1193Provider,Hex} from 'viem';
@@ -40,9 +40,9 @@ export async function inspectEurcRecovery(id:string,provider?:EIP1193Provider){
  const outstanding=result?await Promise.resolve().then(()=>new CCTPXBridgingProvider().hasOutstandingTransfer(result)).catch(()=>true):true;
  const chainIds:Readonly<Partial<Record<number,number>>>={0:1,1:43114,6:8453,14:480,21:57073};
  const chainId=chainIds[intent.route.source];
- const batch=provider&&typeof batchId==='string'&&!record.sourceTx&&chainId?await inspectWalletBatch(readOnlyRecoveryProvider(provider),{batchId,wallet:intent.review.wallet,chainId}):undefined;
- let recoveredSourceTx:string|undefined;
  let recoveryIssue:string|undefined;
+ const batch=provider&&typeof batchId==='string'&&!record.sourceTx&&chainId?await inspectWalletBatch(readOnlyRecoveryProvider(provider),{batchId,wallet:intent.review.wallet,chainId}).catch(e=>{recoveryIssue=e instanceof Error?e.message:String(e);return undefined;}):undefined;
+ let recoveredSourceTx:string|undefined;
  if(!record.sourceTx&&chainId&&[0,6].includes(intent.route.source)&&['submitted','recovery-required'].includes(record.state)){
   const persistedHash=event?.transactionHash??sdkHash;
   // A known batch must finish before using any of its receipts.
@@ -83,7 +83,9 @@ export async function inspectEurcRecovery(id:string,provider?:EIP1193Provider){
    }
   }catch(e){recoveryIssue=e instanceof Error?e.message:String(e);}
  }
- return {id,batch,recoveredSourceTx,recoveredDestinationTx,recoveryIssue,decision:classifyCctpxSubmission({sourceTx:record.sourceTx??recoveredSourceTx,batchId,outstanding,success:result?.state==='success'}),outstanding,replacementAllowed:false as const,retryAuthorized:false as const};
+ const knownDestination=record.destinationTx??recoveredDestinationTx;
+ const destinationReceipt=knownDestination&&[0,6].includes(intent.route.destination)?await inspectConfiguredDestinationReceipt(intent.route.destination,knownDestination as Hex).then(evidence=>({status:'observed' as const,evidence}),()=>({status:'unresolved' as const})): {status:'not-recorded' as const};
+ return {id,batch,recoveredSourceTx,recoveredDestinationTx,recoveryIssue,destinationReceipt,decision:classifyCctpxSubmission({sourceTx:record.sourceTx??recoveredSourceTx,batchId,outstanding,success:result?.state==='success'}),outstanding,replacementAllowed:false as const,retryAuthorized:false as const};
  });
 }
 // Inspection only: never calls bridge or retry. Batch-only results require
