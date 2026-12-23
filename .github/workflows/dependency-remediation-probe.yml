@@ -1,0 +1,32 @@
+name: Dependency remediation probe
+on:
+  push:
+    branches: [dependency-remediation-probe]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compatible-fix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - name: Try compatible dependency remediation only
+        run: |
+          npm audit fix --package-lock-only --ignore-scripts --no-force --json > audit-fix.json || true
+          npm audit --omit=dev --json > audit-after.json || true
+          npm ci --no-audit --no-fund
+      - run: npm test
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: remediation-probe
+          path: |
+            package-lock.json
+            audit-fix.json
+            audit-after.json
