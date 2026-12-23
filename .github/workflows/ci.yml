@@ -183,5 +183,29 @@ jobs:
           TS
           timeout 120s ./node_modules/.bin/tsx .ci-eurc-source.ts || echo 'Historical diagnostics timed out; no execution authorization'
           rm -f .ci-eurc-source.ts
+      - name: Read-only CCTP USDC fee coverage sample
+        run: |
+          cat > .ci-usdc-fees.ts <<'TS'
+          import {usdcV2Domains} from './src/protocol/registry';
+          import {discoverUsdcProtocolFees} from './src/protocol/usdcFeeDiscovery';
+          import {writeFileSync} from 'node:fs';
+          (async()=>{
+           const observations=[];
+           for(const {domain,name} of usdcV2Domains){
+            const destination=domain===6?0:6;
+            try{observations.push({domain,name,destination,...await discoverUsdcProtocolFees(domain,destination)});}
+            catch(e){observations.push({domain,name,destination,unavailable:e instanceof Error?e.message:String(e)});}
+           }
+           writeFileSync('usdc-fee-coverage.json',JSON.stringify(observations,null,2));
+           console.log(JSON.stringify(observations));
+          })().catch(e=>{console.error(e);process.exitCode=1;});
+          TS
+          timeout 120s ./node_modules/.bin/tsx .ci-usdc-fees.ts || echo 'Fee coverage sample timed out; no execution authorization'
+          rm -f .ci-usdc-fees.ts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: usdc-fee-coverage
+          path: usdc-fee-coverage.json
+          if-no-files-found: warn
       - run: npm test
       - run: npm run build
