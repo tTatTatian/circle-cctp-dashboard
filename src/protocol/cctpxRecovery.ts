@@ -1,3 +1,5 @@
+import {recoverInterruptedSource} from './cctpxInterruptedSource';
+import {destinationReceiptClients} from './cctpxDestinationRpc';
 import {readOnlyRecoveryProvider} from './cctpxReadOnlyProvider';
 import {CCTPXBridgingProvider} from '@circle-fin/bridge-kit';
 import type {EIP1193Provider} from 'viem';
@@ -16,7 +18,8 @@ export async function inspectEurcRecovery(id:string,provider?:EIP1193Provider){
  const journal=new TransferJournal(storage,'mainnet');
  const record=journal.list().find(r=>r.id===id);
  if(!record||!['submitted','recovery-required','delivered'].includes(record.state))throw new Error('No recoverable transfer');
- const intent=JSON.parse(storage.getItem('circle-mainnet-intent:'+id)??'null');
+ const rawIntent=storage.getItem('circle-mainnet-intent:'+id);
+ const intent=JSON.parse(rawIntent??'null');
  if(intent?.route?.asset!=='EURC'||intent.route.protocol!=='CCTPX')throw new Error('Not an EURC CCTPx intent');
  const event=JSON.parse(storage.getItem('circle-cctpx-transfer:'+id)??'null');
  const raw=storage.getItem('circle-mainnet-result:'+id);
@@ -30,12 +33,34 @@ export async function inspectEurcRecovery(id:string,provider?:EIP1193Provider){
  if(step?.transactionHash&&step.txHash&&step.transactionHash.toLowerCase()!==step.txHash.toLowerCase())throw new Error('Conflicting SDK source hashes');
  const batchId=event?.batchId??step?.batchId;
  const sdkHash=step?.transactionHash??step?.txHash;
+ if(event?.transactionHash&&sdkHash&&event.transactionHash.toLowerCase()!==sdkHash.toLowerCase())throw Error('Conflicting persisted source hash');
  if(sdkHash&&record.sourceTx&&sdkHash.toLowerCase()!==record.sourceTx.toLowerCase())throw new Error('Conflicting SDK source hash');
- const outstanding=result?await new CCTPXBridgingProvider().hasOutstandingTransfer(result):true;
+ const outstanding=result?await Promise.resolve().then(()=>new CCTPXBridgingProvider().hasOutstandingTransfer(result)).catch(()=>true):true;
  const chainIds:Readonly<Partial<Record<number,number>>>={0:1,1:43114,6:8453,14:480,21:57073};
  const chainId=chainIds[intent.route.source];
  const batch=provider&&typeof batchId==='string'&&!record.sourceTx&&chainId?await inspectWalletBatch(readOnlyRecoveryProvider(provider),{batchId,wallet:intent.review.wallet,chainId}):undefined;
- return {id,batch,decision:classifyCctpxSubmission({sourceTx:record.sourceTx,batchId,outstanding,success:result?.state==='success'}),outstanding,replacementAllowed:false as const,retryAuthorized:false as const};
+ let recoveredSourceTx:string|undefined;
+ let recoveryIssue:string|undefined;
+ if(!record.sourceTx&&chainId&&[0,6].includes(intent.route.source)&&['submitted','recovery-required'].includes(record.state)){
+  const persistedHash=event?.transactionHash??sdkHash;
+  // A known batch must finish before using any of its receipts.
+  const hashes=batchId?(batch?.decision==='inspect-receipts'?batch.hashes:[]):typeof persistedHash==='string'?[persistedHash]:[];
+  if(hashes.length){
+   try{
+    if(persistedHash&&!hashes.some(h=>h.toLowerCase()===persistedHash.toLowerCase()))throw Error('Persisted hash missing from completed batch');
+    const config=destinationReceiptClients(intent.route.source);
+    if(config.chainId!==chainId)throw Error('Source RPC configuration mismatch');
+    const observations=await Promise.allSettled(config.clients.map(client=>recoverInterruptedSource(client,chainId,{wallet:intent.review.wallet,recipient:intent.review.recipient,amount:intent.review.amount,source:intent.route.source,destination:intent.route.destination},hashes)));
+    const agreed=observations.map(r=>r.status==='fulfilled'?r.value:undefined);
+    if(agreed.length<2||!agreed[0]||!agreed.every(h=>h===agreed[0]))throw Error('Independent source RPC observations unavailable or disagree');
+    if(persistedHash&&persistedHash.toLowerCase()!==agreed[0])throw Error('Recovered source conflicts with persisted hash');
+    const fresh=journal.list().find(r=>r.id===id);
+    if(!fresh||fresh.state!==record.state||fresh.sourceTx||fresh.destinationTx!==record.destinationTx||storage.getItem('circle-mainnet-intent:'+id)!==rawIntent)throw Error('Journal changed during recovery');
+    journal.recordHash(id,'sourceTx',agreed[0]);recoveredSourceTx=agreed[0];
+   }catch(e){recoveryIssue=e instanceof Error?e.message:String(e);}
+  }
+ }
+ return {id,batch,recoveredSourceTx,recoveryIssue,decision:classifyCctpxSubmission({sourceTx:record.sourceTx??recoveredSourceTx,batchId,outstanding,success:result?.state==='success'}),outstanding,replacementAllowed:false as const,retryAuthorized:false as const};
  });
 }
 // Inspection only: never calls bridge or retry. Batch-only results require

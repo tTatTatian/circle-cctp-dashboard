@@ -19,6 +19,8 @@ export async function inspectCctpxForwardEvidence(sourceClient:PublicClient,dest
  const sourceTransmitter=documentedMainnetContracts(source).messageTransmitter;
  const destinationTransmitter=documentedMainnetContracts(destination).messageTransmitter;
  const original=await inspectCanonicalCctpxIntent(sourceClient,{hash:input.sourceTx,chainId:sourceChain,environment:'mainnet',intent:input.intent,registry,transmitter:sourceTransmitter});
+ const historicalSourceIdentity=await verifyCctpxContractIdentity(sourceClient,source,original.blockNumber);
+ if(historicalSourceIdentity.blockHash!==original.blockHash)throw new Error('Source identity block mismatch');
  const binding=await inspectSourceMessage(sourceClient,{chainId:sourceChain,hash:input.sourceTx,transmitter:sourceTransmitter,attestedMessage:input.message});
  const header=input.message.toLowerCase();
  const service='0'.repeat(24)+cctpxServiceAddresses.mainnet.slice(2).toLowerCase();
