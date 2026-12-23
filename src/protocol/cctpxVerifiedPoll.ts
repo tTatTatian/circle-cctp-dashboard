@@ -1,3 +1,4 @@
+import {destinationReceiptClients} from './cctpxDestinationRpc';
 import {getAddress,parseUnits,type PublicClient,type EIP1193Provider} from 'viem';
 import {inspectCctpxForwardEvidence} from './cctpxForwardEvidence';
 import {pollCctpxRetry} from './cctpxPollRetry';
@@ -31,10 +32,16 @@ export async function inspectAndPollCctpx(source:PublicClient,destination:Public
  if(!attested)return {decision:'await-attestation' as const};
  const input:Input={sourceTx:record.sourceTx as Input['sourceTx'],message:attested.message,attestation:attested.attestation,intent:{wallet:saved.review.wallet,recipient:saved.review.recipient,amount:saved.review.amount,source:saved.route.source,destination:saved.route.destination}};
  const evidence=await inspectCctpxForwardEvidence(source,destination,input);
+ const sourcePeers=destinationReceiptClients(saved.route.source).clients,destinationPeers=destinationReceiptClients(saved.route.destination).clients;
+ if(sourcePeers.length<2||destinationPeers.length<2)throw Error('Independent RPC observations unavailable');
+ const corroboration=await Promise.all(sourcePeers.map((client,i)=>inspectCctpxForwardEvidence(client,destinationPeers[i],input)));
+ if(corroboration.some(e=>e.original.blockHash!==evidence.original.blockHash||e.original.messageHash!==evidence.original.messageHash||e.attestation.nonce!==evidence.attestation.nonce||e.decision!==evidence.decision))throw Error('Independent RPC observations disagree');
  if(evidence.decision==='inspect-delivery')return {decision:'inspect-delivery' as const,evidence};
  if(!evidence.original.nativeFeePolicy)throw Error('Missing canonical fee evidence');
  if(evidence.original.nativeFeePolicy.preFinalityRequested!==(saved.route.speed==='FAST'))throw Error('Original transfer speed mismatch');
  const polled=await pollCctpxRetry(result,provider,input.intent.wallet,input.sourceTx);
+ const fresh=new TransferJournal(storage,'mainnet').list().find(r=>r.id===id);
+ if(!fresh||fresh.state!==record.state||fresh.sourceTx!==record.sourceTx||fresh.destinationTx||storage.getItem('circle-mainnet-result:'+id)!==raw)throw Error('Recovery record changed during polling');
  storage.setItem('circle-mainnet-result:'+id,JSON.stringify(polled,(_k,v)=>typeof v==='bigint'?v.toString():v));
  return {decision:'polled' as const,evidence,result:polled};
  });

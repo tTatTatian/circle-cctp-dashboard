@@ -4,8 +4,8 @@ export function classifyBatchStatus(value:unknown){
  const v=value as {status?:unknown;receipts?:unknown};
  if(typeof v.status!=='number'||!Number.isInteger(v.status))throw new Error('Invalid batch status');
  const receipts=Array.isArray(v.receipts)?v.receipts:[];
- const hashes=receipts.map(r=>r?.transactionHash).filter((h):h is string=>typeof h==='string'&&/^0x[0-9a-fA-F]{64}$/.test(h));
- return {status:v.status,hashes:[...new Set(hashes)],decision:v.status===200?'inspect-receipts':v.status>=100&&v.status<200?'pending':'manual-inspection',replacementAllowed:false as const};
+ const hashes=receipts.map(r=>r?.transactionHash).filter((h):h is string=>typeof h==='string'&&/^0x[0-9a-fA-F]{64}$/.test(h)).map(h=>h.toLowerCase());
+ return {status:v.status,hashes:[...new Set(hashes)],decision:v.status===200&&receipts.length>0&&hashes.length===receipts.length?'inspect-receipts':v.status>=100&&v.status<200?'pending':'manual-inspection',replacementAllowed:false as const};
 }
 export async function inspectWalletBatch(provider:EIP1193Provider,input:{batchId:string;wallet:string;chainId:number}){
  if(!input.batchId.trim())throw new Error('Missing batch ID');

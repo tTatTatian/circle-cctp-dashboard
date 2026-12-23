@@ -5,7 +5,7 @@ type Deployment={tokenId:string;domainId:number;tokenAddress:string;tokenManager
 type Token={tokenId:string;symbol:string;decimals:number;deployments:Deployment[]};
 export async function fetchMainnetEurcRegistry(source:number,destination:number){
  if(source===destination||!observed[source]||!observed[destination])throw new Error('Unverified EURC route');
- const response=await fetch('https://iris-api.circle.com/v2/cctpx/tokens',{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)});
+ const response=await fetch('https://iris-api.circle.com/v2/cctpx/tokens?tokenid='+mainnetEurcTokenId,{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)});
  if(!response.ok)throw new Error('Circle registry unavailable');
  const payload=await response.json() as {data:Token[]};
  if(!Array.isArray(payload.data))throw new Error('Invalid registry');

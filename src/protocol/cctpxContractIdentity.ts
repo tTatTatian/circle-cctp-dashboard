@@ -70,13 +70,13 @@ const authenticated:Readonly<Partial<Record<number,RouteIdentity>>>=Object.freez
     ]
   }
 });
-export async function verifyCctpxContractIdentity(client:PublicClient,domain:number){
+export async function verifyCctpxContractIdentity(client:PublicClient,domain:number,atBlock?:bigint){
  const expected=authenticated[domain];
  if(!expected)throw new Error('No authenticated CCTPx deployment fingerprints');
  const service=getAddress(cctpxServiceAddresses.mainnet);
  const transmitter=getAddress(documentedMainnetContracts(domain).messageTransmitter.toLowerCase());
  const manager=getAddress('0x8c27579e24f9f19d96724e19fc059dacd1469e10');
- const block=await client.getBlock({blockTag:'latest'});
+ const block=await client.getBlock(atBlock===undefined?{blockTag:'latest'}:{blockNumber:atBlock});
  const blockNumber=block.number;
  const s=await verifyProxy(client,expected.chainId,service,expected.service,blockNumber);
  const t=await verifyProxy(client,expected.chainId,transmitter,expected.transmitter,blockNumber);
