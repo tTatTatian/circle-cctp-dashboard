@@ -3,6 +3,8 @@ import {TransferJournal} from './journal';
 import {withRecoveryLock} from './recoveryLock';
 import {inspectRecovery} from './recoveryPipeline';
 import {validateRecoveryRoute} from './recoveryPolicy';
+import {bindDirectUsdcIntent} from './usdcV2Intent';
+import {documentedMainnetContracts} from './trustedContracts';
 import {validateStablecoinAmount} from './bridgeKit';
 type Input=Parameters<typeof inspectRecovery>[0];
 export async function inspectMainnetTransfer(id:string,input:Input){
@@ -17,7 +19,10 @@ export async function inspectMainnetTransfer(id:string,input:Input){
  if(record.sourceTx.toLowerCase()!==input.sourceHash.toLowerCase()||record.destinationTx&&record.destinationTx.toLowerCase()!==input.destinationHash?.toLowerCase())throw new Error('Journal hash mismatch');
  validateRecoveryRoute(input);
  const tx=await input.source.getTransaction({hash:record.sourceTx as Hex});
- if(getAddress(tx.from)!==getAddress(review.wallet))throw new Error('Source wallet mismatch');
+ if(tx.hash.toLowerCase()!==record.sourceTx.toLowerCase()||!tx.blockHash||tx.blockNumber===null)throw new Error('Source transaction identity mismatch');
+ const receipt=await input.source.getTransactionReceipt({hash:record.sourceTx as Hex});
+ if(receipt.blockHash!==tx.blockHash||receipt.blockNumber!==tx.blockNumber||receipt.transactionHash.toLowerCase()!==record.sourceTx.toLowerCase())throw new Error('Source transaction and receipt mismatch');
+ bindDirectUsdcIntent(tx,input.message,{...input.expected,wallet:review.wallet,sourceMessenger:documentedMainnetContracts(route.source).tokenMessenger,destinationMessenger:documentedMainnetContracts(route.destination).tokenMessenger,speed:route.speed});
  return inspectRecovery(input);
  });
 }

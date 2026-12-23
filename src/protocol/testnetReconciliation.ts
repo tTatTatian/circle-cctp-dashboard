@@ -20,10 +20,11 @@ export async function reconcileTestnetMint(id:string){
  const dest=createPublicClient({chain:sepolia,transport:fallback([http('https://ethereum-sepolia-rpc.publicnode.com'),http('https://sepolia.drpc.org')])});
  if(await source.getChainId()!==84532||await dest.getChainId()!==11155111)throw new Error('RPC chain mismatch');
  const receipt=await source.getTransactionReceipt({hash:record.sourceTx as Hex});
- if(receipt.status!=='success')throw new Error('Source burn unsuccessful');
+ if(receipt.transactionHash.toLowerCase()!==record.sourceTx.toLowerCase()||receipt.status!=='success')throw new Error('Source burn unsuccessful');
  const sourceFinalized=receipt.blockNumber<=(await source.getBlock({blockTag:'finalized'})).number;
  if((await source.getBlock({blockNumber:receipt.blockNumber})).hash!==receipt.blockHash)throw new Error('Source receipt not canonical');
  const tx=await source.getTransaction({hash:record.sourceTx as Hex});
+ if(tx.hash.toLowerCase()!==record.sourceTx.toLowerCase()||tx.blockHash!==receipt.blockHash||tx.blockNumber!==receipt.blockNumber)throw new Error('Source transaction and receipt mismatch');
  const account=getAddress(tx.from);
  const data=await lookupTestnetAttestation(6,record.sourceTx,AbortSignal.timeout(15000)) as {messages:{status:string;message:Hex;attestation:Hex}[]};
  if(data.messages.length!==1)throw new Error('Expected exactly one Circle message');
@@ -54,12 +55,12 @@ export async function reconcileTestnetMint(id:string){
  }
  if(!hash)return 'Destination nonce consumed — locating receipt';
  const minted=await dest.getTransactionReceipt({hash});
- if(minted.status!=='success')throw new Error('Destination receipt failed');
+ if(minted.transactionHash.toLowerCase()!==hash.toLowerCase()||minted.status!=='success')throw new Error('Destination receipt failed');
  const matching=minted.logs.filter(l=>l.address.toLowerCase()===transmitter.toLowerCase()).filter(l=>{try{const a=decodeEventLog({abi:[received],data:l.data,topics:l.topics}).args;return a.nonce.toLowerCase()===nonce.toLowerCase()&&a.sourceDomain===6&&a.finalityThresholdExecuted===Number(BigInt('0x'+message.slice(290,298)))&&a.sender.toLowerCase()===('0x'+message.slice(90,154)).toLowerCase()&&a.messageBody.toLowerCase()===('0x'+message.slice(298)).toLowerCase();}catch{return false;}});
  const transfers=minted.logs.filter(l=>l.address.toLowerCase()===destinationToken.toLowerCase()).filter(l=>{try{const a=decodeEventLog({abi:transferAbi,eventName:'Transfer',data:l.data,topics:l.topics}).args;return a.from==='0x0000000000000000000000000000000000000000'&&getAddress(a.to)===account&&a.value===amount-evidence.feeExecuted;}catch{return false;}});
  if(matching.length!==1||transfers.length!==1)throw new Error('Destination receipt binding failed: MessageReceived='+matching.length+', USDC mint='+transfers.length);
- if(!record.destinationTx)journal.recordHash(id,'destinationTx',hash);
  if((await dest.getBlock({blockNumber:minted.blockNumber})).hash!==minted.blockHash)throw new Error('Destination receipt not canonical');
+ if(!record.destinationTx)journal.recordHash(id,'destinationTx',hash);
  if(deliveryStatus({receiptVerified:true,canonical:true,finalityVerified:sourceFinalized&&finalized.number>=minted.blockNumber})==='Completed'){if(record.state!=='delivered')journal.advance(id,'delivered');return 'Completed — destination mint verified; finality pending (finalized block '+finalized.number+' / required '+minted.blockNumber+')';}
  journal.advance(id,'settled');return 'Settled — new transfers unlocked';
  });

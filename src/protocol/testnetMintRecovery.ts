@@ -3,6 +3,7 @@ import {baseSepolia,sepolia} from 'viem/chains';
 import {lookupTestnetAttestation} from './attestation';
 import {validateV2Message} from './settlement';
 import {withRecoveryLock} from './recoveryLock';
+import {assertNoTestnetMintAttempt,reserveTestnetMintAttempt} from './testnetMintAttempt';
 import {TransferJournal} from './journal';
 const transmitter='0xE737e5cEBEEBa77EFE34D4aa090756590b1CE275';
 const sourceToken='0x036CbD53842c5426634e7929541eC2318f3dCF7e';
@@ -14,6 +15,7 @@ export async function recoverTestnetMint(provider:EIP1193Provider,id:string,onPr
  const journal=new TransferJournal(window.localStorage);
  const record=journal.outstanding().find(r=>r.id===id);
  if(!record?.sourceTx||record.destinationTx||!/^0x[0-9a-fA-F]{64}$/.test(record.sourceTx))throw new Error('Existing destination evidence or missing source hash; inspect before retry');
+ assertNoTestnetMintAttempt(window.localStorage,id);
  const source=createPublicClient({chain:baseSepolia,transport:http('https://base-sepolia-rpc.publicnode.com')});
  const dest=createPublicClient({chain:sepolia,transport:fallback([http('https://ethereum-sepolia-rpc.publicnode.com'),http('https://sepolia.drpc.org')])});
  if(await source.getChainId()!==84532||await dest.getChainId()!==11155111)throw new Error('RPC chain mismatch');
@@ -45,6 +47,8 @@ export async function recoverTestnetMint(provider:EIP1193Provider,id:string,onPr
  if(!current[0]||getAddress(current[0])!==account||Number(await provider.request({method:'eth_chainId'}))!==11155111)throw new Error('Wallet changed');
  const wallet=createWalletClient({chain:sepolia,transport:custom(provider)});
  onProgress('Approve destination mint in wallet — no new burn');
+ if(await dest.readContract({address:transmitter,abi,functionName:'usedNonces',args:[nonce]})!==0n)throw new Error('Nonce already consumed; inspect destination receipt');
+ reserveTestnetMintAttempt(window.localStorage,id,nonce);
  const hash=await wallet.writeContract(simulation.request);
  journal.recordHash(id,'destinationTx',hash);
  onProgress('Destination broadcast: '+hash);
