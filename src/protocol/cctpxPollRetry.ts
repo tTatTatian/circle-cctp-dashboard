@@ -2,7 +2,7 @@ import {BridgeKit,CCTPXBridgingProvider} from '@circle-fin/bridge-kit';
 import {getAddress,type EIP1193Provider} from 'viem';
 import {connectBrowserWallet} from './walletQuote';
 import {readOnlyRecoveryProvider} from './cctpxReadOnlyProvider';
-type Result=Parameters<BridgeKit['retry']>[0];
+type Result=Parameters<CCTPXBridgingProvider['hasOutstandingTransfer']>[0];
 export async function pollCctpxRetry(result:Result,provider:EIP1193Provider,wallet:string,sourceTx:string){
  if(!/^0x[0-9a-fA-F]{64}$/.test(sourceTx)||result.state!=='error')throw new Error('Invalid recovery result');
  const transfers=result.steps.filter(s=>s.name==='transfer');
