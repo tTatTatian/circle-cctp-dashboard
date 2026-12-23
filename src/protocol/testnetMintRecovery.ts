@@ -1,9 +1,10 @@
-import {createPublicClient,createWalletClient,http,fallback,custom,parseAbi,decodeEventLog,getAddress,type Hex,type EIP1193Provider} from 'viem';
+import {encodeFunctionData,createPublicClient,createWalletClient,http,fallback,custom,parseAbi,decodeEventLog,getAddress,type Hex,type EIP1193Provider} from 'viem';
 import {baseSepolia,sepolia} from 'viem/chains';
 import {lookupTestnetAttestation} from './attestation';
 import {validateV2Message} from './settlement';
 import {withRecoveryLock} from './recoveryLock';
 import {assertNoTestnetMintAttempt,reserveTestnetMintAttempt} from './testnetMintAttempt';
+import {onlyReviewedMint} from './testnetMintWallet';
 import {bindSavedTestnetIntent} from './testnetIntent';
 import {TransferJournal} from './journal';
 const transmitter='0xE737e5cEBEEBa77EFE34D4aa090756590b1CE275';
@@ -49,10 +50,11 @@ export async function recoverTestnetMint(provider:EIP1193Provider,id:string,onPr
  if(!simulation.result)throw new Error('Mint simulation rejected');
  const current=await provider.request({method:'eth_accounts'});
  if(!current[0]||getAddress(current[0])!==account||Number(await provider.request({method:'eth_chainId'}))!==11155111)throw new Error('Wallet changed');
- const wallet=createWalletClient({chain:sepolia,transport:custom(provider)});
  onProgress('Approve destination mint in wallet — no new burn');
  if(await dest.readContract({address:transmitter,abi,functionName:'usedNonces',args:[nonce]})!==0n)throw new Error('Nonce already consumed; inspect destination receipt');
- reserveTestnetMintAttempt(window.localStorage,id,nonce);
+ const rejected=reserveTestnetMintAttempt(window.localStorage,id,nonce);
+ const reviewedData=encodeFunctionData({abi,functionName:'receiveMessage',args:[message,attestation]});
+ const wallet=createWalletClient({chain:sepolia,transport:custom(onlyReviewedMint(provider,{account,target:transmitter,data:reviewedData},rejected))});
  const hash=await wallet.writeContract(simulation.request);
  journal.recordHash(id,'destinationTx',hash);
  onProgress('Destination broadcast: '+hash);

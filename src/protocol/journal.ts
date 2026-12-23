@@ -24,7 +24,7 @@ export class TransferJournal {
   if(!record||!['submitted','recovery-required'].includes(record.state))throw new Error('Transfer not submitted');
   const same=(a?:string,b?:string)=>Boolean(a&&b&&(/^0x[0-9a-f]{64}$/i.test(a)&&/^0x[0-9a-f]{64}$/i.test(b)?a.toLowerCase()===b.toLowerCase():a===b));
   if(record[side]&&!same(record[side],hash))throw new Error('Conflicting transaction evidence');
-  if(this.key==='circle-cctp-mainnet-journal-v1'&&records.some(r=>r.id!==id&&same(r[side],hash)))throw new Error('Transaction already belongs to another mainnet record');
+  if(records.some(r=>r.id!==id&&same(r[side],hash)))throw new Error('Transaction already belongs to another '+(this.key==='circle-cctp-mainnet-journal-v1'?'mainnet':'testnet')+' record');
   if(record[side])return record;
   const updated={...record,[side]:hash};this.storage.setItem(this.key,JSON.stringify(records.map(r=>r.id===id?updated:r)));return updated;
  }

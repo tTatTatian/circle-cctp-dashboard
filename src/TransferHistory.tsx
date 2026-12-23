@@ -1,3 +1,4 @@
+import {hasTestnetMintAttempt} from './protocol/testnetMintAttempt';
 import {inspectRecordedMainnetUsdc} from './protocol/mainnetUsdcHistory';
 import {baseSepolia} from 'viem/chains';
 import {withRecoveryLock} from './protocol/recoveryLock';
@@ -19,12 +20,13 @@ function LegacyCancellation({id}:{id:string}){
 function RecoveryStatus({hash,id,destinationTx,refreshVersion}:{hash:string;id:string;destinationTx?:string;refreshVersion:number}){
  const [busy,setBusy]=useState(false);
  const [recovery,setRecovery]=useState('');
- async function complete(){if(busy)return;setBusy(true);try{const provider=(window as Window & {ethereum?:EIP1193Provider}).ethereum;if(!provider)throw new Error('Open in wallet browser');await recoverTestnetMint(provider,id,setRecovery);}catch(e){setRecovery(e instanceof Error?e.message:'Recovery failed');}finally{setBusy(false);}}
+ const [mintLocked,setMintLocked]=useState(()=>hasTestnetMintAttempt(window.localStorage,id));
+ async function complete(){if(busy)return;setBusy(true);try{const provider=(window as Window & {ethereum?:EIP1193Provider}).ethereum;if(!provider)throw new Error('Open in wallet browser');await recoverTestnetMint(provider,id,setRecovery);}catch(e){setRecovery(e instanceof Error?e.message:'Recovery failed');}finally{setMintLocked(hasTestnetMintAttempt(window.localStorage,id));setBusy(false);}}
  const [status,setStatus]=useState('Checking Circle attestation…');
  const [nonceStatus,setNonceStatus]=useState('Destination inspection pending');
  const refreshRequest=useRef<()=>void>(()=>{});
  useEffect(()=>{let stopped=false;let timer:number;let controller:AbortController;let running=false;let queued=false;
- async function check(){if(stopped)return;if(running){queued=true;return;}running=true;window.clearTimeout(timer);controller=new AbortController();const timeout=window.setTimeout(()=>controller.abort(),15000);
+ async function check(){if(stopped)return;if(running){queued=true;return;}running=true;setMintLocked(hasTestnetMintAttempt(window.localStorage,id));window.clearTimeout(timer);controller=new AbortController();const timeout=window.setTimeout(()=>controller.abort(),15000);
  try{const response=await lookupTestnetAttestation(6,hash,controller.signal) as {messages:{status?:string;attestation?:string;message?:string}[]};
  if(!stopped)setStatus(response.messages.length===0?'Awaiting Circle message':response.messages.length!==1?'Multiple messages; manual inspection required':response.messages[0].status==='complete'&&/^0x[0-9a-fA-F]+$/.test(response.messages[0].attestation??'')?'Attestation available — destination settlement not verified':'Circle status: '+(response.messages[0].status??'Unknown'));
  try{
@@ -39,11 +41,11 @@ function RecoveryStatus({hash,id,destinationTx,refreshVersion}:{hash:string;id:s
  }else if(!stopped){setNonceStatus('Checking source finality…');const source=createPublicClient({chain:baseSepolia,transport:http('https://base-sepolia-rpc.publicnode.com',{timeout:8000,retryCount:0})});const receipt=await source.getTransactionReceipt({hash:hash as Hex});const finalized=await source.getBlock({blockTag:'finalized'});if(!stopped)setNonceStatus(receipt.status!=='success'?'Source transaction reverted — inspection required':finalized.number>=receipt.blockNumber?'Source finalized — awaiting Circle attestation':'Source finality: '+finalized.number+' / required '+receipt.blockNumber);}
  }catch(e){if(!stopped){const message=e instanceof Error?e.message.split('\n')[0]:String(e);if(message==='Another tab is handling a transfer')setNonceStatus(old=>old.startsWith('Completed')||old.includes('waiting for finality')?old:'Transfer inspection busy — automatically retrying');else setNonceStatus('Destination inspection failed: '+message);}}
  }catch(e){if(!stopped){setStatus('Circle lookup failed: '+(e instanceof Error?e.message.split('\n')[0]:String(e)));setNonceStatus('Awaiting fresh Circle response');}}
- finally{window.clearTimeout(timeout);running=false;if(!stopped){const delay=queued?0:5000;queued=false;timer=window.setTimeout(check,delay);}}}
+ finally{window.clearTimeout(timeout);running=false;if(!stopped){const delay=queued?0:15000;queued=false;timer=window.setTimeout(check,delay);}}}
  refreshRequest.current=()=>{void check();};void check();return()=>{stopped=true;refreshRequest.current=()=>{};window.clearTimeout(timer);controller?.abort();};
  },[hash,id]);
  useEffect(()=>{if(refreshVersion>0)refreshRequest.current();},[refreshVersion]);
- return <div><p role="status">{nonceStatus.startsWith('Completed')?'Circle attestation and destination delivery verified':status}</p><p>{nonceStatus}</p>{nonceStatus.startsWith('Destination nonce unused')&&!destinationTx&&<button disabled={busy} onClick={complete}>{busy?'Completing transfer…':'Complete transfer — mint only'}</button>}<p role="status" style={{overflowWrap:'anywhere'}}>{recovery}</p><a target="_blank" rel="noreferrer" href={'https://iris-api-sandbox.circle.com/v2/messages/6?transactionHash='+hash}>View Circle attestation</a><p>Destination mint and settlement require independent verification. No new burn will be submitted.</p></div>;
+ return <div><p role="status">{nonceStatus.startsWith('Completed')?'Circle attestation and destination delivery verified':status}</p><p>{nonceStatus}</p>{nonceStatus.startsWith('Destination nonce unused')&&!destinationTx&&!mintLocked&&<button disabled={busy} onClick={complete}>{busy?'Completing transfer…':'Complete transfer — mint only'}</button>}{mintLocked&&!destinationTx&&<p role="status">A previous mint request is unresolved. Read-only inspection continues; no replacement mint is permitted.</p>}<p role="status" style={{overflowWrap:'anywhere'}}>{recovery}</p><a target="_blank" rel="noreferrer" href={'https://iris-api-sandbox.circle.com/v2/messages/6?transactionHash='+hash}>View Circle attestation</a><p>Destination mint and settlement require independent verification. No new burn will be submitted.</p></div>;
 }
 function MainnetUsdcStatus({id}:{id:string}){
  const [busy,setBusy]=useState(false),[status,setStatus]=useState('');
