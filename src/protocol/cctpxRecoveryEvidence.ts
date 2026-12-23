@@ -1,3 +1,4 @@
+import {inspectEurcSettlementPolicy} from './cctpxSettlementPolicy';
 import {getAddress} from 'viem';
 import {decodeCctpxMessageBody} from './cctpxMessage';
 import {inspectEurcDestination} from './cctpxDestinationEvidence';
@@ -51,7 +52,8 @@ export async function inspectJournalEurcEvidence(id:string,provider:EIP1193Provi
  const consolidatedCandidate=historicalAttestation.status==='candidate'&&tokenDelivery.status==='candidate'&&destinationMessage.status==='candidate'&&historicalAttestation.evidence?.blockHash===tokenDelivery.evidence?.blockHash&&historicalAttestation.evidence?.nonce===destinationMessage.nonce;
  const historical=historicalAttestation.evidence;
  const authenticatedCandidate=consolidatedCandidate&&historical!==undefined&&historical.configurationPrestate.status==='candidate'&&historical.nonceStorage.status==='candidate'&&historical.traceEvidence.status==='candidate'&&historical.blockLogBindingMatched&&historical.transactionIndexMatched&&historical.transactionPrestateMatched&&historical.calldataMatched&&historical.nonceConsumed&&historical.nonceUnusedAtParent&&historical.parentMembershipMatched&&historical.blockEndMembershipMatched&&historical.unrecognizedTransmitterEvents===0;
- return {authenticatedCandidate,consolidatedCandidate,tokenDelivery,historicalAttestation,destinationMessage,destinationReceipt,id,sourceTx:evidence.sourceTx,blockHash:evidence.blockHash,messageHash:evidence.messageHash,destinationDomain:destination,destinationVerified:false as const,settlementVerified:false as const,intentMatched:true,registryMatched:true,identity,nativeFeePolicy:evidence.nativeFeePolicy,retryAuthorized:false as const};
+ const settlementPolicy=inspectEurcSettlementPolicy(record,{id,sourceTx:evidence.sourceTx,authenticatedCandidate,tokenDelivery});
+ return {settlementPolicy,authenticatedCandidate,consolidatedCandidate,tokenDelivery,historicalAttestation,destinationMessage,destinationReceipt,id,sourceTx:evidence.sourceTx,blockHash:evidence.blockHash,messageHash:evidence.messageHash,destinationDomain:destination,destinationVerified:false as const,settlementVerified:false as const,intentMatched:true,registryMatched:true,identity,nativeFeePolicy:evidence.nativeFeePolicy,retryAuthorized:false as const};
  });
 }
 // Does not authorize retry: destination verification and SDK binding remain mandatory.
