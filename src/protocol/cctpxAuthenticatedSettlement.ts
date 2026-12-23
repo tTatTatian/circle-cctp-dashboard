@@ -1,4 +1,4 @@
-import {getAddress,keccak256,type Hex} from 'viem';
+import {getAddress,keccak256,type Hex,type PublicClient} from 'viem';
 import {inspectCctpxSourceForReconciliation,requireMatchingSource,requireTokenMovement} from './cctpxVerifiedSource';
 import {destinationReceiptClients} from './cctpxDestinationRpc';
 import {inspectDestinationMessage} from './cctpxDestinationMessage';
@@ -27,11 +27,18 @@ export function validateEurcSettlementRecord(record:TransferRecord,rawIntent:str
 // No wallet provider or signing path. Public RPCs are a trust assumption; a
 // missing trace, unavailable endpoint, incompatible contract or fee blocks settlement.
 export async function verifyAuthenticatedEurcSettlement(record:TransferRecord,rawIntent:string|null){
+ const {intent}=validateEurcSettlementRecord(record,rawIntent);
+ return inspectEurcSettlementWithPeers(record,rawIntent,destinationReceiptClients(intent.source),destinationReceiptClients(intent.destination));
+}
+type Peers={chainId:number;clients:readonly PublicClient[]};
+// Internal evidence routine. The journal always calls the fixed release RPC entry above.
+// Alternate operator peers are for isolated historical diagnostics only; never mutate browser storage.
+export async function inspectEurcSettlementWithPeers(record:TransferRecord,rawIntent:string|null,source:Peers,destination:Peers){
  const {intent,speed,sourceTx,destinationTx}=validateEurcSettlementRecord(record,rawIntent);
+ if(source.chainId!==8453||destination.chainId!==1||source.clients.length!==2||destination.clients.length!==2||new Set(source.clients).size!==2||new Set(destination.clients).size!==2)throw Error('Two distinct configured peers required on both chains');
  const registry=await fetchMainnetEurcRegistry(intent.source,intent.destination);
  const sourceDeployment=registry.deployments.find(d=>d.domainId===intent.source),destinationDeployment=registry.deployments.find(d=>d.domainId===intent.destination);
  if(!sourceDeployment||!destinationDeployment)throw Error('Registry route incomplete');
- const source=destinationReceiptClients(intent.source),destination=destinationReceiptClients(intent.destination);
  const sources=await Promise.all(source.clients.map(client=>inspectCctpxSourceForReconciliation(client,{hash:sourceTx,chainId:source.chainId,intent,registry,speed})));
  const original=requireMatchingSource(sources);
  const iris=await lookupCctpxAttestation(intent.source,sourceTx);

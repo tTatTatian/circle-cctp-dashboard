@@ -18,3 +18,8 @@ Existing-hash inspection does not require a wallet connection or switch. Alchemy
 Scoped UUID 11.1.1 override for Jayson passed actual loopback JSON-RPC, Circle/Solana compatibility imports, tests and build in run 51370596564. The resulting lockfile changed exactly one package version. Probe audit: 16 findings (13 low, 3 moderate, 0 high, 0 critical); the count varies with npm advisories and transitive classifications. The incompatible stream-json upgrade remains excluded.
 
 If a wallet-based USDC V2 estimate fails for one speed, the UI now attempts the public Circle protocol fee rate for that speed only and preserves successful full SDK estimates. Network gas and total remain unavailable for protocol-only rates, and no transfer is enabled.
+
+Run 51371110733 confirmed one Base historical fixture's smart-account call, ABI, message and source contract fingerprints using dRPC. The second fixture failed at RPC access. This is not independent corroboration or user ownership proof.
+
+### Optional private archive evidence
+The manually dispatched `Private archive fixture evidence` workflow can test existing Chainstack archive endpoints using repository Actions secrets `CCTP_BASE_ARCHIVE_RPC` and `CCTP_ETH_ARCHIVE_RPC`. It requires explicit approval in the dispatch form, limits each endpoint to 180 requests, admits only read-only RPC methods and the two fixed tracers, uses no wallet credentials, and never prints endpoint URLs or records settlement. Configure only existing approved key-protected HTTPS endpoints, never a private key or browser-visible variable. This workflow is not a production browser authorization mechanism. Private archive usage may consume subscription quota; no paid RPC requests have been initiated here.
