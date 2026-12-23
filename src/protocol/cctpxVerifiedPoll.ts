@@ -1,3 +1,4 @@
+import {requireCanonicalRetryConfiguration,requireBoundRetrySteps} from './cctpxRetryConfiguration';
 import {destinationReceiptClients} from './cctpxDestinationRpc';
 import {getAddress,parseUnits,type PublicClient,type EIP1193Provider} from 'viem';
 import {inspectCctpxForwardEvidence} from './cctpxForwardEvidence';
@@ -24,12 +25,14 @@ export async function inspectAndPollCctpx(source:PublicClient,destination:Public
  if(typeof result.amount!=='string'||!/^\d+(\.\d{1,6})?$/.test(result.amount)||parseUnits(result.amount,6)!==parseUnits(saved.review.amount,6))throw Error('SDK amount mismatch');
  if(getAddress(result.source.address)!==getAddress(saved.review.wallet)||getAddress(result.destination.recipientAddress??result.destination.address)!==getAddress(saved.review.recipient))throw Error('SDK wallet or recipient mismatch');
  if(result.config?.transferSpeed!==saved.route.speed)throw Error('SDK speed mismatch');
+ requireCanonicalRetryConfiguration(result,saved.route.source,saved.route.destination,saved.route.speed);
  const chainId=(domain:number)=>domain===0?1:8453;
  for(const [chain,domain] of [[result.source.chain,saved.route.source],[result.destination.chain,saved.route.destination]] as const){
  if(chain.type!=='evm'||chain.isTestnet!==false||chain.chainId!==chainId(domain)||chain.cctp?.domain!==domain)throw Error('SDK network identity mismatch');
  }
  const attested=await lookupCctpxAttestation(saved.route.source,record.sourceTx as Input['sourceTx']);
  if(!attested)return {decision:'await-attestation' as const};
+ requireBoundRetrySteps(result.steps,attested);
  const input:Input={sourceTx:record.sourceTx as Input['sourceTx'],message:attested.message,attestation:attested.attestation,intent:{wallet:saved.review.wallet,recipient:saved.review.recipient,amount:saved.review.amount,source:saved.route.source,destination:saved.route.destination}};
  const evidence=await inspectCctpxForwardEvidence(source,destination,input);
  const sourcePeers=destinationReceiptClients(saved.route.source).clients,destinationPeers=destinationReceiptClients(saved.route.destination).clients;

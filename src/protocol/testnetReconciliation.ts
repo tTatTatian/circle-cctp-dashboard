@@ -5,6 +5,7 @@ import {validateV2Message} from './settlement';
 import {withRecoveryLock} from './recoveryLock';
 import {deliveryStatus} from './deliveryStatus';
 import {bindSavedTestnetIntent} from './testnetIntent';
+import {scanNonceReceipt} from './nonceReceiptScan';
 import {TransferJournal} from './journal';
 const transmitter='0xE737e5cEBEEBa77EFE34D4aa090756590b1CE275';
 const sourceToken='0x036CbD53842c5426634e7929541eC2318f3dCF7e';
@@ -17,8 +18,8 @@ export async function reconcileTestnetMint(id:string){
  const journal=new TransferJournal(window.localStorage);
  const record=journal.list().filter(r=>['submitted','recovery-required','delivered'].includes(r.state)).find(r=>r.id===id);
  if(!record?.sourceTx)return 'Awaiting source transaction';
- const source=createPublicClient({chain:baseSepolia,transport:http('https://base-sepolia-rpc.publicnode.com')});
- const dest=createPublicClient({chain:sepolia,transport:fallback([http('https://ethereum-sepolia-rpc.publicnode.com'),http('https://sepolia.drpc.org')])});
+ const source=createPublicClient({chain:baseSepolia,transport:http('https://base-sepolia-rpc.publicnode.com',{timeout:10000,retryCount:0})});
+ const dest=createPublicClient({chain:sepolia,transport:fallback([http('https://ethereum-sepolia-rpc.publicnode.com',{timeout:10000,retryCount:0}),http('https://sepolia.drpc.org',{timeout:10000,retryCount:0})],{retryCount:0})});
  if(await source.getChainId()!==84532||await dest.getChainId()!==11155111)throw new Error('RPC chain mismatch');
  const receipt=await source.getTransactionReceipt({hash:record.sourceTx as Hex});
  if(receipt.transactionHash.toLowerCase()!==record.sourceTx.toLowerCase()||receipt.status!=='success')throw new Error('Source burn unsuccessful');
@@ -46,14 +47,13 @@ export async function reconcileTestnetMint(id:string){
  let hash=record.destinationTx as Hex|undefined;
  if(!hash){
  const timestamp=(await source.getBlock({blockNumber:receipt.blockNumber})).timestamp;
- let lo=0n,hi=await dest.getBlockNumber();
- while(lo<hi){const mid=(lo+hi)/2n;const block=await dest.getBlock({blockNumber:mid});if(block.timestamp<timestamp-120n)lo=mid+1n;else hi=mid;}
  const latest=await dest.getBlockNumber();
- for(let start=lo;start<=latest;start+=1000n){
- const logs=await dest.getLogs({address:transmitter,event:received,args:{nonce},fromBlock:start,toBlock:start+999n<latest?start+999n:latest,strict:true});
- if(logs.length>1)throw new Error('Ambiguous destination nonce');
- if(logs.length===1){hash=logs[0].transactionHash;break;}
- }
+ const scanned=await scanNonceReceipt(window.localStorage,id,[record.sourceTx.toLowerCase(),receipt.blockHash,nonce.toLowerCase()].join(':'),timestamp,{latest,finalized:finalized.number},{
+ block:async n=>{const block=await dest.getBlock({blockNumber:n});return {number:block.number,hash:block.hash,timestamp:block.timestamp};},
+ logs:(fromBlock,toBlock)=>dest.getLogs({address:transmitter,event:received,args:{nonce},fromBlock,toBlock,strict:true})
+ });
+ hash=scanned.hash;
+ if(!hash)return 'Destination nonce consumed — searching bounded receipt ranges (next block '+scanned.nextBlock+')';
  }
  if(!hash)return 'Destination nonce consumed — locating receipt';
  const minted=await dest.getTransactionReceipt({hash});

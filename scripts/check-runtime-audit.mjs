@@ -8,3 +8,5 @@ if (counts.critical || counts.high || Object.values(audit.vulnerabilities).some(
   throw new Error('High or critical runtime advisory; refusing release');
 }
 console.log('Runtime audit passed:', JSON.stringify(counts));
+// Print advisory package names and compatible fix hints only; never dump environment or endpoint data.
+console.log('Remaining runtime advisory inventory:', JSON.stringify(Object.entries(audit.vulnerabilities).map(([name,v])=>({name,severity:v.severity,fixAvailable:v.fixAvailable}))));
