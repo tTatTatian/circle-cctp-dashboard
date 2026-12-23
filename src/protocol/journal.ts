@@ -16,10 +16,10 @@ export class TransferJournal {
  create(id:string){const records=this.list();if(!id||records.some(r=>r.id===id))throw new Error('Invalid or duplicate transfer ID');const record:TransferRecord={id,state:'draft'};this.storage.setItem(this.key,JSON.stringify([...records,record]));return record;}
  advance(id:string,next:TransferState){const records=this.list();const record=records.find(r=>r.id===id);if(!record)throw new Error('Unknown transfer');if(next==='settled'&&this.key==='circle-cctp-mainnet-journal-v1'){
  const rawIntent=this.storage.getItem('circle-mainnet-intent:'+id);
- if(rawIntent!==null){
+ if(rawIntent===null)throw new Error('Missing mainnet settlement intent');
  const intent=JSON.parse(rawIntent);
  if(intent?.route?.asset==='EURC'||intent?.route?.protocol==='CCTPX')throw new Error('EURC settlement requires authenticated reconciliation');
- }
+ if(intent?.route?.asset!=='USDC'||!['CCTP_V1','CCTP_V2'].includes(intent?.route?.protocol))throw new Error('Unrecognized mainnet settlement intent');
  }
  const updated=transition(record,next);this.storage.setItem(this.key,JSON.stringify(records.map(r=>r.id===id?updated:r)));return updated;}
  recordHash(id:string,side:'sourceTx'|'destinationTx',hash:string){
