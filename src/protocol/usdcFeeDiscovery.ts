@@ -3,8 +3,9 @@ export type ProtocolFee={minimumFeeBps:number};
 type FeeResult=ProtocolFee|{unavailable:string};
 export function parseUsdcFees(payload:unknown,fastSupported:boolean):{standard:FeeResult;fast:FeeResult}{
  if(!Array.isArray(payload))throw Error('Unexpected Circle fee response');
+ const rows:unknown[]=payload;
  function fee(threshold:number):FeeResult{
-  const matching=payload.filter(x=>x&&typeof x==='object'&&x.finalityThreshold===threshold);
+  const matching=rows.filter((x):x is {finalityThreshold:number;minimumFee:unknown}=>Boolean(x&&typeof x==='object'&&'finalityThreshold' in x&&x.finalityThreshold===threshold&&'minimumFee' in x));
   if(matching.length!==1)return {unavailable:'No unique minimum fee from Circle'};
   const value=matching[0].minimumFee;
   if(typeof value!=='number'||!Number.isFinite(value)||value<0||value>=10000)return {unavailable:'Invalid minimum fee from Circle'};
