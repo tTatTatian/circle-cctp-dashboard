@@ -40,6 +40,7 @@ export async function executeTestnetUsdc(provider:EIP1193Provider,amount:string,
  const accounts=await wrapped.request({method:'eth_accounts'});
  if(!accounts[0]||getAddress(accounts[0])!==getAddress(expectedWallet)||Number(await wrapped.request({method:'eth_chainId'}))!==84532)throw new Error('Wallet or source network changed');
  const id=crypto.randomUUID();
+ window.localStorage.setItem('circle-testnet-intent:'+id,JSON.stringify({wallet:getAddress(address),recipient:getAddress(address),amount,speed:review.speed,source:6,destination:0,asset:'USDC'}));
  journal.create(id);journal.advance(id,'quoted');journal.advance(id,'authorized');journal.advance(id,'submitted');
  onProgress('Transfer recorded; awaiting wallet approval…');
  const kit=new BridgeKit();
