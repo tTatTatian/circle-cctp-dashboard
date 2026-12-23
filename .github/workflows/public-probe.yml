@@ -1,0 +1,44 @@
+name: Public RPC and SDK route coverage
+on:
+  push:
+    branches: [stage-5-335-public-probe]
+permissions: {contents: read}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - run: npx --no-install tsx scripts/public-rpc-probe.ts
+      - name: Inspect installed SDK chain metadata
+        run: |
+          node --input-type=module <<'JS'
+          import * as sdk from '@circle-fin/bridge-kit';
+          import {writeFileSync} from 'node:fs';
+          const exports=Object.keys(sdk);
+          const candidates=[];
+          for(const [name,value] of Object.entries(sdk)){
+            if(value && typeof value==='object'){
+              const rows=Array.isArray(value)?value:Object.values(value);
+              for(const x of [value,...rows]){
+                if(x && typeof x==='object' && ('chainId' in x || 'cctp' in x) && 'type' in x){
+                  candidates.push({export:name,name:x.name,chain:x.chain,chainId:x.chainId,type:x.type,isTestnet:x.isTestnet,domain:x.cctp?.domain,keys:Object.keys(x)});
+                }
+              }
+            }
+          }
+          const report={exports,candidates};
+          writeFileSync('sdk-route-evidence.json',JSON.stringify(report,null,2));
+          console.log(JSON.stringify(report).slice(0,28000));
+          JS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: public-rpc-sdk-evidence
+          path: |
+            public-rpc-evidence.json
+            sdk-route-evidence.json
