@@ -1,0 +1,62 @@
+name: Stage 5.332 read-only compatibility probe
+on:
+  push:
+    branches: [stage-5-332-probe]
+permissions:
+  contents: read
+jobs:
+  dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Scope patched UUID to Jayson only
+        run: |
+          npm pkg set 'overrides.jayson.uuid=11.1.1'
+          npm install --no-audit --no-fund
+          npm audit --omit=dev --json > audit-probe.json || true
+          node scripts/check-runtime-audit.mjs audit-probe.json
+      - name: Exercise real JSON-RPC round trips and SDK imports
+        run: |
+          node <<'JS'
+          const assert=require('node:assert/strict');
+          const {createRequire}=require('node:module');
+          const jayson=require('jayson');
+          const req=createRequire(require.resolve('jayson'));
+          assert.equal(req('uuid/package.json').version,'11.1.1');
+          assert.equal(typeof req('uuid').v4,'function');
+          const server=new jayson.Server({echo(args,cb){cb(null,args[0]);}});
+          const client=new jayson.Client(server);
+          client.request('echo',['ok'],(err,res)=>{
+            assert.ifError(err);assert.equal(res.result,'ok');assert.match(res.id,/^[0-9a-f-]{36}$/);
+          });
+          assert.equal(typeof require('@coral-xyz/anchor').Program,'function');
+          assert.equal(typeof require('@solana/web3.js').PublicKey,'function');
+          JS
+      - run: npm test
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scoped-uuid-probe
+          path: |
+            package.json
+            package-lock.json
+            audit-probe.json
+  rpc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node scripts/stage-5332-rpc-probe.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: archive-rpc-probe
+          path: archive-rpc-probe.json
