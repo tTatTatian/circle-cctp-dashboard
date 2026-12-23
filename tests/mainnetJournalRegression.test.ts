@@ -25,3 +25,10 @@ test('generic USDC settlement cannot bypass authenticated reconciliation; testne
  }
  const {journal}=setup('testnet');journal.advance('id','settled');assert.equal(journal.outstanding().length,0);
 });
+
+test('mainnet transaction hash already owned by another record is rejected; case-normalized repeat is idempotent',()=>{
+ const {journal}=setup();journal.create('other');for(const state of ['quoted','authorized','submitted'] as const)journal.advance('other',state);
+ const h='0x'+'a'.repeat(64);journal.recordHash('other','sourceTx',h);assert.equal(journal.recordHash('other','sourceTx','0x'+'A'.repeat(64)).sourceTx,h);
+ journal.create('third');for(const state of ['quoted','authorized','submitted'] as const)journal.advance('third',state);
+ assert.throws(()=>journal.recordHash('third','sourceTx','0x'+'A'.repeat(64)),/another mainnet record/);assert.equal(journal.list().find(r=>r.id==='third')?.sourceTx,undefined);
+});

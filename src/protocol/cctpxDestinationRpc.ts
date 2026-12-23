@@ -27,9 +27,14 @@ export function destinationReceiptClients(domain:number):{chainId:number;clients
  if(!config)throw new Error('Destination RPC domain not configured');
  return {chainId:config.chain.id,clients:config.urls.map(url=>createPublicClient({transport:http(url,{timeout:45000,retryCount:0,fetchFn:pacedFetch(url)})}))};
 }
+export function destinationReceiptObservationClients(domain:number):{chainId:number;clients:PublicClient[]}{
+ const original=destinationReceiptClients(domain);
+ const urls=domain===0?['https://eth-mainnet.g.alchemy.com/public','https://mainnet.gateway.tenderly.co']:['https://base-mainnet.g.alchemy.com/public','https://base.gateway.tenderly.co'];
+ // These additional endpoints are receipt-only observations, not historical trace peers.
+ return {...original,clients:[...original.clients,...urls.map(url=>createPublicClient({transport:http(url,{timeout:15000,retryCount:0,fetchFn:pacedFetch(url)})}))]};
+}
 export async function inspectConfiguredDestinationReceipt(domain:number,hash:Hex){
- const {chainId,clients}=destinationReceiptClients(domain);
- // Prefer dRPC for Ethereum historical inspection; retain both observations.
- return inspectCctpxDestinationWithFallback(domain===0?[...clients].reverse():clients,{chainId,hash});
+ const {chainId,clients}=destinationReceiptObservationClients(domain);
+ return inspectCctpxDestinationWithFallback(clients,{chainId,hash});
 }
 // Public RPC observations are read-only and never authorize settlement or retry.

@@ -4,18 +4,15 @@ import {getAddress} from 'viem';
 import {decodeCctpxMessageBody} from './cctpxMessage';
 import {inspectEurcDestination} from './cctpxDestinationEvidence';
 import {inspectHistoricalAttestation} from './cctpxHistoricalAttestation';
-import {createPublicClient,custom,type EIP1193Provider,type Hex} from 'viem';
-import {verifyCctpxContractIdentity} from './cctpxContractIdentity';
+import type {Hex} from 'viem';
+import {inspectCctpxSourceForReconciliation,requireMatchingSource} from './cctpxVerifiedSource';
 import {TransferJournal} from './journal';
 import {fetchMainnetEurcRegistry} from './cctpxRegistry';
-import {inspectCanonicalCctpxIntent} from './cctpxCanonicalIntent';
-import {documentedMainnetContracts} from './trustedContracts';
-import {readOnlyRecoveryProvider} from './cctpxReadOnlyProvider';
 import {inspectDestinationMessage} from './cctpxDestinationMessage';
 import {destinationReceiptClients,inspectConfiguredDestinationReceipt} from './cctpxDestinationRpc';
 import {withRecoveryLock} from './recoveryLock';
 const chainIds:Readonly<Partial<Record<number,number>>>={0:1,1:43114,6:8453,14:480,21:57073};
-export async function inspectJournalEurcEvidence(id:string,provider:EIP1193Provider){
+export async function inspectJournalEurcEvidence(id:string){
  return withRecoveryLock(async()=>{
  const record=new TransferJournal(localStorage,'mainnet').list().find(r=>r.id===id);
  if(!record?.sourceTx||!['submitted','recovery-required','delivered'].includes(record.state))throw new Error('No recorded source transfer');
@@ -25,10 +22,12 @@ export async function inspectJournalEurcEvidence(id:string,provider:EIP1193Provi
  const chainId=chainIds[source];
  if(!chainId)throw new Error('Source chain mapping not verified');
  const registry=await fetchMainnetEurcRegistry(source,destination);
- const client=createPublicClient({transport:custom(readOnlyRecoveryProvider(provider))});
- const evidence=await inspectCanonicalCctpxIntent(client,{hash:record.sourceTx as Hex,chainId,environment:'mainnet',intent:{wallet:saved.review.wallet,recipient:saved.review.recipient,amount:saved.review.amount,source,destination},registry,transmitter:documentedMainnetContracts(source).messageTransmitter});
- const identity=await verifyCctpxContractIdentity(client,source,evidence.blockNumber);
- if(identity.blockHash!==evidence.blockHash)throw new Error('Source receipt identity block mismatch');
+ const config=destinationReceiptClients(source);
+ if(config.chainId!==chainId)throw Error('Source RPC chain mapping mismatch');
+ const observations=await Promise.allSettled(config.clients.map(client=>inspectCctpxSourceForReconciliation(client,{hash:record.sourceTx!.toLowerCase() as Hex,chainId,intent:{wallet:saved.review.wallet,recipient:saved.review.recipient,amount:saved.review.amount,source,destination},registry,speed:saved.route.speed})));
+ const proofs=observations.flatMap(o=>o.status==='fulfilled'?[o.value]:[]);
+ if(proofs.length!==config.clients.length)throw Error('Independent source evidence unavailable — historical RPC or call trace required');
+ const evidence=requireMatchingSource(proofs),identity=evidence.identity;
  const destinationReceipt=record.destinationTx?await inspectConfiguredDestinationReceipt(destination,record.destinationTx as Hex).then(receipt=>({status:'observed' as const,receipt}),()=>({status:'unresolved' as const})): {status:'not-recorded' as const};
  let tokenDelivery:{status:'unresolved'|'not-recorded'|'candidate';evidence?:Awaited<ReturnType<typeof inspectEurcDestination>>}={status:record.destinationTx?'unresolved':'not-recorded'};
  let historicalAttestation:{status:'unresolved'|'not-recorded'|'candidate';evidence?:Awaited<ReturnType<typeof inspectHistoricalAttestation>>}={status:record.destinationTx?'unresolved':'not-recorded'};

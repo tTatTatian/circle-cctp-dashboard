@@ -1,6 +1,5 @@
-import {getAddress,decodeEventLog,parseAbiItem,keccak256,type Address,type Hex,type PublicClient} from 'viem';
-import {inspectCanonicalCctpxIntent} from './cctpxCanonicalIntent';
-import {verifyCctpxContractIdentity} from './cctpxContractIdentity';
+import {getAddress,keccak256,type Hex,type PublicClient} from 'viem';
+import {inspectCctpxSourceForReconciliation,requireMatchingSource,requireTokenMovement} from './cctpxVerifiedSource';
 import {destinationReceiptClients} from './cctpxDestinationRpc';
 import {inspectDestinationMessage} from './cctpxDestinationMessage';
 import {inspectHistoricalAttestation} from './cctpxHistoricalAttestation';
@@ -8,10 +7,8 @@ import {inspectEurcDestination} from './cctpxDestinationEvidence';
 import {fetchMainnetEurcRegistry} from './cctpxRegistry';
 import {lookupCctpxAttestation} from './cctpxAttestationLookup';
 import {decodeCctpxMessageBody} from './cctpxMessage';
-import {documentedMainnetContracts} from './trustedContracts';
 import type {TransferRecord} from './lifecycle';
 import type {EurcIntent} from './cctpxIntentBinding';
-const transfer=parseAbiItem('event Transfer(address indexed from,address indexed to,uint256 value)');
 const zero='0x0000000000000000000000000000000000000000';
 type Observation={blockHash:string;messageHash:string;proofHash:string};
 export function requireCorroboration(observations:readonly Observation[]){
@@ -27,33 +24,23 @@ export function validateEurcSettlementRecord(record:TransferRecord,rawIntent:str
  if(typeof intent.amount!=='string'||!/^\d+(\.\d{1,6})?$/.test(intent.amount)||!/[1-9]/.test(intent.amount))throw Error('Invalid original amount');
  return {intent,speed:saved.route.speed as 'FAST'|'SLOW',sourceTx:record.sourceTx.toLowerCase() as Hex,destinationTx:record.destinationTx.toLowerCase() as Hex};
 }
-async function requireTokenMovement(client:PublicClient,input:{hash:Hex;blockHash:Hex;token:Address;senders:readonly Address[];recipient:Address;amount:bigint}){
- const receipt=await client.getTransactionReceipt({hash:input.hash});
- if(receipt.transactionHash.toLowerCase()!==input.hash||receipt.status!=='success'||receipt.blockHash!==input.blockHash)throw Error('Token movement receipt mismatch');
- const matches=receipt.logs.filter(log=>{
-  if(getAddress(log.address)!==input.token)return false;
-  try{const {args}=decodeEventLog({abi:[transfer],data:log.data,topics:log.topics,strict:true});return input.senders.includes(getAddress(args.from))&&getAddress(args.to)===input.recipient&&args.value===input.amount;}catch{return false;}
- });
- if(matches.length!==1)throw Error('Exact token movement not uniquely proven');
-}
 // No wallet provider or signing path. Public RPCs are a trust assumption; a
 // missing trace, unavailable endpoint, incompatible contract or fee blocks settlement.
 export async function verifyAuthenticatedEurcSettlement(record:TransferRecord,rawIntent:string|null){
+ const {intent}=validateEurcSettlementRecord(record,rawIntent);
+ return inspectEurcSettlementWithPeers(record,rawIntent,destinationReceiptClients(intent.source),destinationReceiptClients(intent.destination));
+}
+type Peers={chainId:number;clients:readonly PublicClient[]};
+// Internal evidence routine. The journal always calls the fixed release RPC entry above.
+// Alternate operator peers are for isolated historical diagnostics only; never mutate browser storage.
+export async function inspectEurcSettlementWithPeers(record:TransferRecord,rawIntent:string|null,source:Peers,destination:Peers){
  const {intent,speed,sourceTx,destinationTx}=validateEurcSettlementRecord(record,rawIntent);
+ if(source.chainId!==8453||destination.chainId!==1||source.clients.length!==2||destination.clients.length!==2||new Set(source.clients).size!==2||new Set(destination.clients).size!==2)throw Error('Two distinct configured peers required on both chains');
  const registry=await fetchMainnetEurcRegistry(intent.source,intent.destination);
  const sourceDeployment=registry.deployments.find(d=>d.domainId===intent.source),destinationDeployment=registry.deployments.find(d=>d.domainId===intent.destination);
  if(!sourceDeployment||!destinationDeployment)throw Error('Registry route incomplete');
- const source=destinationReceiptClients(intent.source),destination=destinationReceiptClients(intent.destination);
- const sources=await Promise.all(source.clients.map(async client=>{
-  const original=await inspectCanonicalCctpxIntent(client,{hash:sourceTx,chainId:source.chainId,environment:'mainnet',settlementOnlyContractSource:true,intent,registry,transmitter:documentedMainnetContracts(intent.source).messageTransmitter});
-  const identity=await verifyCctpxContractIdentity(client,intent.source,original.blockNumber);
-  if(identity.blockHash!==original.blockHash||original.decoded.minFinalityThreshold!==(speed==='FAST'?1000:2000))throw Error('Source identity or speed mismatch');
-  await requireTokenMovement(client,{hash:sourceTx,blockHash:original.blockHash,token:getAddress(sourceDeployment.tokenAddress),senders:[getAddress(intent.wallet)],recipient:getAddress(sourceDeployment.tokenManagerAddress),amount:original.decoded.amount});
-  if((await client.getBlock({blockNumber:original.blockNumber})).hash!==original.blockHash)throw Error('Source observation changed');
-  return original;
- }));
- requireCorroboration(sources.map(s=>({blockHash:s.blockHash,messageHash:s.messageHash,proofHash:s.sourceCallHash})));
- const original=sources[0];
+ const sources=await Promise.all(source.clients.map(client=>inspectCctpxSourceForReconciliation(client,{hash:sourceTx,chainId:source.chainId,intent,registry,speed})));
+ const original=requireMatchingSource(sources);
  const iris=await lookupCctpxAttestation(intent.source,sourceTx);
  if(!iris)throw Error('Circle attestation unavailable');
  const observations=await Promise.all(destination.clients.map(async client=>{

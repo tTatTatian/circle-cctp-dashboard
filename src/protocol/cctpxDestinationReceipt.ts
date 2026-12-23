@@ -21,12 +21,9 @@ export async function inspectCctpxDestinationReceipt(client:PublicClient,input:{
  if(!/^0x[0-9a-fA-F]{64}$/.test(input.hash))throw new Error('Invalid destination hash');
  if(!Number.isSafeInteger(input.chainId)||input.chainId<=0)throw new Error('Invalid destination chain');
  if(!clients.length)throw new Error('No destination RPC configured');
- const observations:Awaited<ReturnType<typeof inspectCctpxDestinationReceipt>>[]=[];
- let unresolved=0;
- for(const client of clients){
- try{observations.push(await inspectCctpxDestinationReceipt(client,input));}
- catch{unresolved++;}
- }
+ const results=await Promise.allSettled(clients.map(client=>inspectCctpxDestinationReceipt(client,input)));
+ const observations=results.flatMap(r=>r.status==='fulfilled'?[r.value]:[]);
+ const unresolved=results.length-observations.length;
  const first=observations[0];
  if(!first)throw new Error('Destination receipt unresolved across configured RPCs');
  if(observations.some(o=>o.blockHash!==first.blockHash||o.destinationTx.toLowerCase()!==first.destinationTx.toLowerCase()))throw new Error('Conflicting destination receipt observations');

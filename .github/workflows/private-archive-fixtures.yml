@@ -1,0 +1,39 @@
+name: Private archive fixture evidence
+on:
+  workflow_dispatch:
+    inputs:
+      approve_read_only_rpc:
+        description: 'Authorize bounded read-only use of existing archive RPC quota (no blockchain transactions)'
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: inputs.approve_read_only_rpc == true && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - name: Security gate before private RPC access
+        run: |
+          npm audit --omit=dev --json > npm-audit.json || true
+          node scripts/check-runtime-audit.mjs
+      - name: Read-only historical fixture evidence
+        env:
+          CCTP_BASE_ARCHIVE_RPC: ${{ secrets.CCTP_BASE_ARCHIVE_RPC }}
+          CCTP_ETH_ARCHIVE_RPC: ${{ secrets.CCTP_ETH_ARCHIVE_RPC }}
+        run: npx --no-install tsx scripts/verifyArchiveFixtures.ts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: archive-fixture-report
+          path: archive-fixture-report.json
+          if-no-files-found: ignore
