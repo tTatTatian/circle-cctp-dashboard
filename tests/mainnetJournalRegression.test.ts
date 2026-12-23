@@ -19,9 +19,9 @@ test('generic mainnet settlement refuses missing, malformed, EURC and unknown in
   const snapshot=JSON.stringify(journal.list());assert.throws(()=>journal.advance('id','settled'));assert.equal(JSON.stringify(journal.list()),snapshot);assert.equal(journal.outstanding().length,1);
  }
 });
-test('legacy generic USDC settlement behavior preserved; testnet unchanged',()=>{
+test('generic USDC settlement cannot bypass authenticated reconciliation; testnet unchanged',()=>{
  for(const protocol of ['CCTP_V1','CCTP_V2']){
-  const {data,journal}=setup();data.set('circle-mainnet-intent:id',JSON.stringify({route:{asset:'USDC',protocol}}));journal.advance('id','settled');assert.equal(journal.outstanding().length,0);assert.equal(journal.list()[0].sourceTx,src);
+  const {data,journal}=setup();data.set('circle-mainnet-intent:id',JSON.stringify({route:{asset:'USDC',protocol}}));assert.throws(()=>journal.advance('id','settled'),/authenticated/);assert.equal(journal.outstanding().length,1);assert.equal(journal.list()[0].sourceTx,src);
  }
  const {journal}=setup('testnet');journal.advance('id','settled');assert.equal(journal.outstanding().length,0);
 });

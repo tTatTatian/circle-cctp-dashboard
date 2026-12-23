@@ -45,14 +45,14 @@ export async function verifyAuthenticatedEurcSettlement(record:TransferRecord,ra
  if(!sourceDeployment||!destinationDeployment)throw Error('Registry route incomplete');
  const source=destinationReceiptClients(intent.source),destination=destinationReceiptClients(intent.destination);
  const sources=await Promise.all(source.clients.map(async client=>{
-  const original=await inspectCanonicalCctpxIntent(client,{hash:sourceTx,chainId:source.chainId,environment:'mainnet',intent,registry,transmitter:documentedMainnetContracts(intent.source).messageTransmitter});
+  const original=await inspectCanonicalCctpxIntent(client,{hash:sourceTx,chainId:source.chainId,environment:'mainnet',settlementOnlyContractSource:true,intent,registry,transmitter:documentedMainnetContracts(intent.source).messageTransmitter});
   const identity=await verifyCctpxContractIdentity(client,intent.source,original.blockNumber);
   if(identity.blockHash!==original.blockHash||original.decoded.minFinalityThreshold!==(speed==='FAST'?1000:2000))throw Error('Source identity or speed mismatch');
   await requireTokenMovement(client,{hash:sourceTx,blockHash:original.blockHash,token:getAddress(sourceDeployment.tokenAddress),senders:[getAddress(intent.wallet)],recipient:getAddress(sourceDeployment.tokenManagerAddress),amount:original.decoded.amount});
   if((await client.getBlock({blockNumber:original.blockNumber})).hash!==original.blockHash)throw Error('Source observation changed');
   return original;
  }));
- requireCorroboration(sources.map(s=>({blockHash:s.blockHash,messageHash:s.messageHash,proofHash:s.messageHash})));
+ requireCorroboration(sources.map(s=>({blockHash:s.blockHash,messageHash:s.messageHash,proofHash:s.sourceCallHash})));
  const original=sources[0];
  const iris=await lookupCctpxAttestation(intent.source,sourceTx);
  if(!iris)throw Error('Circle attestation unavailable');
@@ -69,5 +69,5 @@ export async function verifyAuthenticatedEurcSettlement(record:TransferRecord,ra
   if((await client.getBlock({blockNumber:historical.blockNumber})).hash!==received.blockHash)throw Error('Destination observation changed');
   return {blockHash:received.blockHash,messageHash:keccak256(received.message),proofHash:keccak256(received.attestation)};
  }));
- return {source:requireCorroboration(sources.map(s=>({blockHash:s.blockHash,messageHash:s.messageHash,proofHash:s.messageHash}))),destination:requireCorroboration(observations),sourceTx,destinationTx,route:'Base-to-Ethereum direct EURC',retryAuthorized:false as const};
+ return {source:requireCorroboration(sources.map(s=>({blockHash:s.blockHash,messageHash:s.messageHash,proofHash:s.sourceCallHash}))),destination:requireCorroboration(observations),sourceTx,destinationTx,route:'Base-to-Ethereum EURC',sourceKind:original.sourceKind,retryAuthorized:false as const};
 }
