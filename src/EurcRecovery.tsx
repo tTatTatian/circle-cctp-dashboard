@@ -49,12 +49,12 @@ export function EurcRecovery(){
  let authenticated=false;
  let settlementCandidate=false;
  let checks:{label:string;matched:boolean}[]=[];
- if(provider&&(record.sourceTx||inspection.recoveredSourceTx)){
- try{const observed=await inspectJournalEurcEvidence(record.id,provider);evidence=observed;candidate=observed.consolidatedCandidate;authenticated=observed.authenticatedCandidate;settlementCandidate=observed.settlementPolicy.candidate;checks=[{label:'Source intent',matched:observed.intentMatched},{label:'Token registry',matched:observed.registryMatched},{label:'Destination message candidate',matched:observed.destinationMessage.status==='candidate'},{label:'Historical attestation candidate',matched:observed.historicalAttestation.status==='candidate'},{label:'Finalized token delivery candidate',matched:observed.tokenDelivery.status==='candidate'},{label:'Authenticated historical evidence candidate',matched:authenticated},{label:'Journal-bound settlement candidate',matched:settlementCandidate},{label:'Settlement authorized',matched:observed.settlementPolicy.settlementAuthorized}];}
+ if(record.sourceTx||inspection.recoveredSourceTx){
+ try{const observed=await inspectJournalEurcEvidence(record.id);evidence=observed;candidate=observed.consolidatedCandidate;authenticated=observed.authenticatedCandidate;settlementCandidate=observed.settlementPolicy.candidate;checks=[{label:'Source intent',matched:observed.intentMatched},{label:'Token registry',matched:observed.registryMatched},{label:'Destination message candidate',matched:observed.destinationMessage.status==='candidate'},{label:'Historical attestation candidate',matched:observed.historicalAttestation.status==='candidate'},{label:'Finalized token delivery candidate',matched:observed.tokenDelivery.status==='candidate'},{label:'Authenticated historical evidence candidate',matched:authenticated},{label:'Journal-bound settlement candidate',matched:settlementCandidate},{label:'Settlement authorized',matched:observed.settlementPolicy.settlementAuthorized}];}
  catch(e){evidence={status:'inspection-required',reason:e instanceof Error?e.message:String(e)};}
  }
  results.push({id:record.id,state:record.state,sourceTx:record.sourceTx??inspection.recoveredSourceTx,destinationTx:record.destinationTx??inspection.recoveredDestinationTx,candidate,authenticated,settlementCandidate,checks,detail:{inspection,evidence}});
- }catch(e){results.push({id:record.id,state:record.state,sourceTx:record.sourceTx,detail:{status:'inspection-required',reason:e instanceof Error?e.message:String(e)}});}
+ }catch(e){results.push({id:record.id,state:record.state,sourceTx:record.sourceTx,destinationTx:record.destinationTx,detail:{status:'inspection-required',reason:e instanceof Error?e.message:String(e)}});}
  }
  setResults(results);setStatus(results.length?'Read-only inspection completed.':'No recoverable EURC transfers on this device.');
  }catch(e){setResults([]);setStatus(e instanceof Error?e.message:'Recovery inspection failed');}finally{running.current=false;setBusy(false);if(queued.current){queued.current=false;void inspect();}}

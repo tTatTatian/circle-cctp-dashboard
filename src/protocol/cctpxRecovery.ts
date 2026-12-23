@@ -1,4 +1,5 @@
 import {recoverInterruptedDestination} from './cctpxInterruptedDestination';
+import {requireMatchingSource} from './cctpxVerifiedSource';
 import {recoverInterruptedSource} from './cctpxInterruptedSource';
 import {destinationReceiptClients} from './cctpxDestinationRpc';
 import {readOnlyRecoveryProvider} from './cctpxReadOnlyProvider';
@@ -51,13 +52,14 @@ export async function inspectEurcRecovery(id:string,provider?:EIP1193Provider){
     if(persistedHash&&!hashes.some(h=>h.toLowerCase()===persistedHash.toLowerCase()))throw Error('Persisted hash missing from completed batch');
     const config=destinationReceiptClients(intent.route.source);
     if(config.chainId!==chainId)throw Error('Source RPC configuration mismatch');
-    const observations=await Promise.allSettled(config.clients.map(client=>recoverInterruptedSource(client,chainId,{wallet:intent.review.wallet,recipient:intent.review.recipient,amount:intent.review.amount,source:intent.route.source,destination:intent.route.destination},hashes)));
-    const agreed=observations.map(r=>r.status==='fulfilled'?r.value:undefined);
-    if(agreed.length<2||!agreed[0]||!agreed.every(h=>h===agreed[0]))throw Error('Independent source RPC observations unavailable or disagree');
-    if(persistedHash&&persistedHash.toLowerCase()!==agreed[0])throw Error('Recovered source conflicts with persisted hash');
+    const observations=await Promise.allSettled(config.clients.map(client=>recoverInterruptedSource(client,chainId,{wallet:intent.review.wallet,recipient:intent.review.recipient,amount:intent.review.amount,source:intent.route.source,destination:intent.route.destination},hashes,intent.route.speed)));
+    const proofs=observations.flatMap(r=>r.status==='fulfilled'?[r.value]:[]);
+    if(proofs.length!==config.clients.length)throw Error('Independent source RPC observations unavailable');
+    const agreed=requireMatchingSource(proofs).sourceTx;
+    if(persistedHash&&persistedHash.toLowerCase()!==agreed)throw Error('Recovered source conflicts with persisted hash');
     const fresh=journal.list().find(r=>r.id===id);
     if(!fresh||fresh.state!==record.state||fresh.sourceTx||fresh.destinationTx!==record.destinationTx||storage.getItem('circle-mainnet-intent:'+id)!==rawIntent)throw Error('Journal changed during recovery');
-    journal.recordHash(id,'sourceTx',agreed[0]);recoveredSourceTx=agreed[0];
+    journal.recordHash(id,'sourceTx',agreed);recoveredSourceTx=agreed;
    }catch(e){recoveryIssue=e instanceof Error?e.message:String(e);}
   }
  }
@@ -74,7 +76,7 @@ export async function inspectEurcRecovery(id:string,provider?:EIP1193Provider){
    const candidates=[...new Set<string>(hashes.map(h=>h.toLowerCase()))];
    if(candidates.length>1)throw Error('Conflicting destination hashes');
    if(candidates.length===1){
-    const verified=await recoverInterruptedDestination({wallet:intent.review.wallet,recipient:intent.review.recipient,amount:intent.review.amount,source:intent.route.source,destination:intent.route.destination},knownSource.toLowerCase() as Hex,candidates[0] as Hex);
+    const verified=await recoverInterruptedDestination({wallet:intent.review.wallet,recipient:intent.review.recipient,amount:intent.review.amount,source:intent.route.source,destination:intent.route.destination},knownSource.toLowerCase() as Hex,candidates[0] as Hex,intent.route.speed);
     const fresh=journal.list().find(r=>r.id===id);
     if(!fresh||fresh.state!==record.state||fresh.sourceTx!==knownSource||fresh.destinationTx||storage.getItem('circle-mainnet-intent:'+id)!==rawIntent)throw Error('Journal changed during destination recovery');
     journal.recordHash(id,'destinationTx',verified);recoveredDestinationTx=verified;
