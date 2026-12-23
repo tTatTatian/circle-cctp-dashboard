@@ -1,3 +1,4 @@
+import {quoteOnlyProvider} from './protocol/quoteOnlyProvider';
 import {FeeSummary} from './FeeSummary';
 import {useState,useRef,useEffect} from 'react';
 import type {EIP1193Provider} from 'viem';
@@ -26,7 +27,7 @@ export function TestnetTransfer(){
  const provider=(window as Window & {ethereum?:EIP1193Provider}).ethereum;
  if(!provider)throw new Error('Open this dashboard in your wallet browser');
  setStatus('Connecting wallet adapter…');
- const {address,adapter}=await connectBrowserWallet(provider);
+ const {address,adapter}=await connectBrowserWallet(quoteOnlyProvider(provider));
  if(!connected||address.toLowerCase()!==connected.toLowerCase()){setConnected('');throw new Error('Wallet changed — reconnect before reviewing');}
  setStatus('Requesting Circle SDK estimate…');
  const quote=await quoteTestnet({from:{adapter,chain:'Base_Sepolia'},to:{adapter,chain:'Ethereum_Sepolia',recipientAddress:address},amount,token:'USDC',config:{transferSpeed:speed}});
