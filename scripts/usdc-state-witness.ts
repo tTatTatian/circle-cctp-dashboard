@@ -1,3 +1,4 @@
+import {verifyStateWitness} from '../src/protocol/stateWitness';
 import {createPublicClient,http,decodeFunctionData,parseAbi,keccak256,encodeAbiParameters,toHex,type Hex} from 'viem';
 import {documentedUsdcNetwork} from '../src/protocol/usdcEvmNetworks';
 const fixtures=[{domain:0,hash:'0x9ce7cf636fa948d58b47f72b914f872c94e6e8bc153f682b95f0dadcc8db85d0'},{domain:6,hash:'0xdc0e9aeaa49902f940013cc31d2ca62302ad0ebdfc9c61fe413a7776c102707b'}] as const;
@@ -15,8 +16,11 @@ async function main(){
  const slot=keccak256(encodeAbiParameters([{type:'bytes32'},{type:'uint256'}],[nonce,29n]));
  for(const height of [tx.blockNumber-1n,tx.blockNumber]){
  const block=await client.getBlock({blockNumber:height});
- const proof=await client.getProof({address:tx.to,storageKeys:[slot,toHex(4n,{size:32})],blockNumber:height});
- console.log(JSON.stringify({domain:f.domain,host:new URL(url).hostname,height:String(height),stateRoot:block.stateRoot,accountNodes:proof.accountProof.length,storageNodes:proof.storageProof.map(p=>p.proof.length),proofAvailable:true,cryptographicallyVerified:false,authorization:false}));
+ const slots=[slot,toHex(4n,{size:32})];
+ const proof=await client.getProof({address:tx.to,storageKeys:slots,blockNumber:height});
+ const verified=verifyStateWitness(block.stateRoot,tx.to,slots,proof);
+ if((await client.getBlock({blockNumber:height})).hash!==block.hash)throw Error('Witness block changed');
+ console.log(JSON.stringify({domain:f.domain,host:new URL(url).hostname,height:String(height),stateRoot:block.stateRoot,accountNodes:proof.accountProof.length,storageNodes:proof.storageProof.map(p=>p.proof.length),proofAvailable:true,cryptographicallyVerified:verified.verifiedAgainstSuppliedRoot,consensusAuthenticated:false,values:verified.values.map(v=>({slot:v.slot,value:String(v.value)})),authorization:false}));
  }
  }catch(e){console.log(JSON.stringify({domain:f.domain,host:new URL(url).hostname,proofAvailable:false,reason:e instanceof Error?e.message.split('\n')[0].slice(0,160):'unknown',authorization:false}));}
  }
