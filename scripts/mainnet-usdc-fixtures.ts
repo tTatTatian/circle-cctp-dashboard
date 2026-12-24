@@ -1,7 +1,7 @@
 import {createPublicClient,http,parseAbiItem,type PublicClient,type Hex} from 'viem';
 import {documentedUsdcNetwork} from '../src/protocol/usdcEvmNetworks';
 import {pacedFetch} from '../src/protocol/cctpxDestinationRpc';
-import {agreeFixtureObservations,isFixtureRpcUnavailable,directUsdcFixtureIntent,inspectDirectUsdcFixtureSource,inspectDirectUsdcFixtureDestination} from '../src/protocol/mainnetUsdcFixture';
+import {agreeFixtureObservations,isFixtureRpcUnavailable,findFinalizedBlockAtOrAfter,directUsdcFixtureIntent,inspectDirectUsdcFixtureSource,inspectDirectUsdcFixtureDestination} from '../src/protocol/mainnetUsdcFixture';
 import {inspectHistoricalAttestation} from '../src/protocol/cctpxHistoricalAttestation';
 const deposited=parseAbiItem('event DepositForBurn(address indexed burnToken,uint256 amount,address indexed depositor,bytes32 mintRecipient,uint32 destinationDomain,bytes32 destinationTokenMessenger,bytes32 destinationCaller,uint256 maxFee,uint32 indexed minFinalityThreshold,bytes hookData)');
 const received=parseAbiItem('event MessageReceived(address indexed caller,uint32 sourceDomain,bytes32 indexed nonce,bytes32 sender,uint32 indexed finalityThresholdExecuted,bytes messageBody)');
@@ -42,23 +42,11 @@ async function attest(source:number,hash:Hex){
  if(data?.messages?.length!==1||item.status!=='complete'||!hex(item.message)||!hex(item.attestation))throw Error('Unique complete Circle message unavailable');
  return {message:item.message as Hex,attestation:item.attestation as Hex};
 }
-// Locate the first destination block at/after source time using bounded binary
-// search. All queried blocks are at or before the finalized upper bound.
-async function findTime(peer:PublicClient,head:bigint,timestamp:bigint,secondsPerBlock:bigint){
- const latest=await peer.getBlock({blockNumber:head});
- if(latest.timestamp<timestamp)throw Error('Destination finalized head predates source');
- const estimated=(latest.timestamp-timestamp)/secondsPerBlock;
- let lo=head>estimated*2n+500n?head-estimated*2n-500n:0n,hi=head;
- if((await peer.getBlock({blockNumber:lo})).timestamp>timestamp)throw Error('Destination time search window insufficient');
- for(let i=0;i<24&&lo<hi;i++){const mid=(lo+hi)/2n;const b=await peer.getBlock({blockNumber:mid});if(b.timestamp<timestamp)lo=mid+1n;else hi=mid;}
- if(lo!==hi)throw Error('Destination time search incomplete');
- return lo;
-}
 async function fixture(source:number,destination:number,speed:'SLOW'|'FAST'){
  const src=documentedUsdcNetwork(source),dst=documentedUsdcNetwork(destination),ss=peers(source),ds=peers(destination);
  if(await ss[0].getChainId()!==src.chainId||await ds[0].getChainId()!==dst.chainId)throw Error('Discovery RPC chain mismatch');
  const [sourceHead,destHead]=await Promise.all([ss[0].getBlock({blockTag:'finalized'}),ds[0].getBlock({blockTag:'finalized'})]);
- const sourceSeconds=source===6?2n:12n,destinationSeconds=destination===6?2n:12n;
+ const sourceSeconds=source===6?2n:12n;
  const end=sourceHead.number-3600n/sourceSeconds,span=1800n/sourceSeconds;
  let attempts=0,last='No matching direct finalized burn';
  const directFailures:Array<{sourceHash:Hex;destinationHash?:Hex;stage:string;reason:string;sourceVerified?:boolean;sourceUnavailable?:string[]}>=[];
@@ -94,8 +82,10 @@ async function fixture(source:number,destination:number,speed:'SLOW'|'FAST'){
     const sourceEvidence=sourceObservation.evidence;sourceVerified=true;sourceUnavailable=sourceObservation.unavailable;
     stage='destination nonce discovery';
     const timestamp=(await ss[0].getBlock({blockNumber:sourceEvidence.blockNumber})).timestamp;
-    let start=await findTime(ds[0],destHead.number,timestamp,destinationSeconds);
-    for(let i=0;i<12&&start<=destHead.number;i++){
+    const readTimestamp=async(blockNumber:bigint)=>(await ds[0].getBlock({blockNumber})).timestamp;
+    // Allow bounded cross-chain timestamp skew. Search at most 18,000 blocks.
+    let start=await findFinalizedBlockAtOrAfter(destHead.number,timestamp>120n?timestamp-120n:0n,readTimestamp);
+    for(let i=0;i<36&&start<=destHead.number;i++){
      const stop=start+499n<destHead.number?start+499n:destHead.number;
      const m=await ds[0].getLogs({address:dst.messageTransmitter,event:received,args:{nonce:sourceEvidence.nonce as Hex},fromBlock:start,toBlock:stop,strict:true});
      if(m.length>1)throw Error('Ambiguous destination nonce');
