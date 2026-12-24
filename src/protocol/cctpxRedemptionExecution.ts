@@ -2,6 +2,7 @@ import {getAddress,toHex,type EIP1193Provider,type Hex} from 'viem';
 import {simulateImportedEurcRedemption} from './cctpxRedemptionSimulation';
 import {withEurcRedemptionReservation} from './cctpxRedemptionReservation';
 import {destinationReceiptClients} from './cctpxDestinationRpc';
+import {observeBaseRedemptionDataFee} from './cctpxBaseFee';
 import type {EurcIntent} from './cctpxIntentBinding';
 export const eurcRedemptionExecutionEnabled:boolean=false;
 export async function executeImportedEurcRedemption(provider:EIP1193Provider,intent:EurcIntent,sourceTx:Hex,expectedSourceBlock:Hex,maxNetworkFeeWei:bigint){
@@ -28,11 +29,17 @@ export async function executeImportedEurcRedemption(provider:EIP1193Provider,int
  const gas=fees.reduce((m,f)=>f.gas>m?f.gas:m,0n)*120n/100n;
  const gasPrice=fees.reduce((m,f)=>f.price>m?f.price:m,0n)*120n/100n;
  if(gas<=0n||gasPrice<=0n||gas*gasPrice>maxNetworkFeeWei||fees.some(f=>f.balance<gas*gasPrice))throw Error('Redemption gas exceeds reviewed limit or balance');
- // Base L1 data fee is additional; execution stays blocked until separately bounded.
- if(intent.destination===6)throw Error('Base L1 data fee policy not yet verified');
+ if(intent.destination===6){
+ const nonces=await Promise.all(peers.map(c=>c.getTransactionCount({address:wallet,blockTag:'pending'})));
+ if(nonces[0]!==nonces[1])throw Error('Pending wallet nonce disagreement');
+ const combined=await observeBaseRedemptionDataFee(peers,{to:fresh.transmitter,data:fresh.calldata,gas,gasPrice,nonce:nonces[0]});
+ if(combined.estimatedTotalWei>maxNetworkFeeWei||fees.some(f=>f.balance<combined.estimatedTotalWei))throw Error('Combined Base fee exceeds reviewed budget or balance');
+ throw Error('Base fee estimate verified; strict future L1 fee ceiling unavailable');
+ }
  await checkWallet();
  const hash=await provider.request({method:'eth_sendTransaction',params:[{from:wallet,to:fresh.transmitter,data:fresh.calldata,value:'0x0',gas:toHex(gas),gasPrice:toHex(gasPrice)}]});
  recordHash(hash);
+ window.dispatchEvent(new Event('circle-history-refresh'));
  return {destinationTx:hash,settlementVerified:false as const};
  });
 }
