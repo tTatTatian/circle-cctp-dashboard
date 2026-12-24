@@ -1,0 +1,50 @@
+name: Temporary Ethereum archive witnesses
+on:
+  workflow_dispatch:
+    inputs:
+      approve_read_only_rpc:
+        description: 'Authorize at most 45 existing Ethereum archive RPC requests, no transactions'
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: read
+jobs:
+  collect:
+    if: inputs.approve_read_only_rpc == true && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - run: npx --no-install tsx --test tests/scopedArchiveWitnessRpc.test.ts
+      - name: Recover pinned accumulated public evidence
+        uses: actions/download-artifact@v4
+        with:
+          name: accumulated-replay-witnesses
+          run-id: 51662332386
+          github-token: ${{ github.token }}
+          path: prior-accumulated
+      - name: Collect missing Ethereum archive proofs only
+        env:
+          CCTP_ETH_ARCHIVE_RPC: ${{ secrets.CCTP_ETH_ARCHIVE_RPC }}
+        run: |
+          set -o pipefail
+          npx --no-install tsx scripts/collect-private-ethereum-witnesses.ts | tee private-ethereum-witness-report.jsonl
+      - name: Reverify cumulative evidence offline
+        run: npx --no-install tsx scripts/accumulate-replay-witness-artifacts.ts prior-accumulated/replay-witness-accumulated private-ethereum-witness-evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: temporary-ethereum-archive-witnesses
+          path: |
+            private-ethereum-witness-report.jsonl
+            private-ethereum-witness-evidence/
+            replay-witness-accumulated/
+          retention-days: 90

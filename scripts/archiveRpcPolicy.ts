@@ -8,6 +8,12 @@ export function archiveEndpoint(value:string|undefined,chain:'base'|'ethereum'){
 }
 export function archiveRequestAllowed(method:string,params:unknown){
  if(readMethods.has(method))return true;
+ if(method==='eth_getProof'){
+  if(!Array.isArray(params)||params.length!==3||typeof params[0]!=='string'||!/^0x[0-9a-f]{40}$/i.test(params[0])||!Array.isArray(params[1])||params[1].length>32||params[1].some(x=>typeof x!=='string'||!/^0x[0-9a-f]{64}$/i.test(x)))return false;
+  const s=params[2];if(typeof s==='string')return /^0x(?:0|[1-9a-f][0-9a-f]*)$/i.test(s);
+  if(!s||typeof s!=='object'||Array.isArray(s))return false;
+  const v=s as Record<string,unknown>;return Object.keys(v).length===2&&typeof v.blockHash==='string'&&/^0x[0-9a-f]{64}$/i.test(v.blockHash)&&v.requireCanonical===true;
+ }
  if(method!=='debug_traceTransaction'||!Array.isArray(params)||params.length!==2||typeof params[0]!=='string'||!/^0x[0-9a-f]{64}$/i.test(params[0])||!params[1]||typeof params[1]!=='object')return false;
  const config=params[1] as Record<string,unknown>;
  if(config.timeout!=='10s'||Object.keys(config).some(k=>!['tracer','timeout','tracerConfig'].includes(k)))return false;
