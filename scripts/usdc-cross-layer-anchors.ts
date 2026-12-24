@@ -1,4 +1,5 @@
 import {createPublicClient,http,toHex,type Hex} from 'viem';
+import {verifyFullBeaconBody} from '../src/protocol/beaconBodySsz';
 import {reconstructHeader} from '../src/protocol/blockCommitmentEvidence';
 import {verifyStateWitness} from '../src/protocol/stateWitness';
 import {verifyBeaconLink,baseL1Origin,verifyBaseOriginHeader,baseOutputRoot} from '../src/protocol/crossLayerAnchors';
@@ -22,7 +23,9 @@ async function checkBeacon(c:ReturnType<typeof peer>,block:Record<string,unknown
  if(typeof root!=='string'||!/^0x[0-9a-f]{64}$/i.test(root))throw Error('Missing parent beacon root');
  const [header,body]=await Promise.all([beaconJson('/eth/v1/beacon/headers/'+root),beaconJson('/eth/v2/beacon/blocks/'+root)]);
  const evidence=verifyBeaconLink(block,next,header,body);
- return {...evidence,beaconProvider:new URL(beacon).hostname,providerReportedCanonical:header?.data?.canonical===true,providerReportedFinalized:body?.finalized===true};
+ let fullBody:{beaconBodyRootVerified:boolean;bodyRoot?:Hex;fork?:string;bodyError?:string}={beaconBodyRootVerified:false};
+ try{fullBody=verifyFullBeaconBody(body,header.data.header.message.body_root);}catch(e){fullBody.bodyError=reason(e);}
+ return {...evidence,...fullBody,beaconProvider:new URL(beacon).hostname,providerReportedCanonical:header?.data?.canonical===true,providerReportedFinalized:body?.finalized===true};
 }
 async function main(){
  for(const url of ETH){

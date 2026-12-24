@@ -4,6 +4,7 @@ on:
     paths:
       - scripts/usdc-cross-layer-anchors.ts
       - src/protocol/crossLayerAnchors.ts
+      - src/protocol/beaconBodySsz.ts
       - .github/workflows/usdc-cross-layer-anchors.yml
   workflow_dispatch:
 permissions:
