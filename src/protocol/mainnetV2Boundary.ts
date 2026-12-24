@@ -97,9 +97,10 @@ export function mainnetV2JournalHooks(storage:JournalStorage,id:string,route:Exe
   reserveMint:nonce=>{
    const r=assertOutstanding(),k='circle-mainnet-mint-attempt:'+id;
    if(!r.sourceTx||r.destinationTx||storage.getItem(k)!==null||!/^0x[0-9a-f]{64}$/i.test(nonce))throw Error('Destination request already reserved or invalid');
-   const raw=JSON.stringify({state:'reserved',nonce,attempt:crypto.randomUUID()});
+   const attempt=crypto.randomUUID();
+   const raw=JSON.stringify({state:'reserved',nonce:nonce.toLowerCase(),attempt,startedAt:Date.now()});
    storage.setItem(k,raw);
-   return ()=>{if(storage.getItem(k)!==raw)throw Error('Mint reservation changed');storage.setItem(k,JSON.stringify({state:'rejected',nonce}));};
+   return ()=>{if(storage.getItem(k)!==raw)throw Error('Mint reservation changed');storage.setItem(k,JSON.stringify({state:'rejected',nonce:nonce.toLowerCase(),attempt,rejectedAt:Date.now()}));};
   },
   record:(side,hash)=>{journal.recordHash(id,side,hash);}
  };
