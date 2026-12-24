@@ -30,6 +30,14 @@ async function main(){
  }
  }catch(e){failed=true;console.error(chain,address,String(e));}
  }
+ // Linked library requires its own independently verified runtime evidence.
+ const library='0x2d943e25e1859ed786afe4afb2b42e14efac691e';
+ const response=await fetch('https://sourcify.dev/server/v2/contract/8453/'+library+'?fields=runtimeBytecode',{signal:AbortSignal.timeout(30000),redirect:'error'});
+ if(!response.ok)throw Error('SignatureChecker lookup HTTP '+response.status);
+ const result=await response.json();
+ const compiled=result.runtimeBytecode?.recompiledBytecode,deployed=result.runtimeBytecode?.onchainBytecode;
+ const valid=(v:unknown):v is Hex=>typeof v==='string'&&/^0x(?:[0-9a-f]{2})+$/i.test(v);
+ console.log(JSON.stringify({library,runtimeMatch:result.runtimeMatch,compiledHash:valid(compiled)?keccak256(compiled):null,deployedHash:valid(deployed)?keccak256(deployed):null,transformations:result.runtimeBytecode?.transformations??null,transformationValues:result.runtimeBytecode?.transformationValues??null,identityAuthenticated:false}));
  if(failed)process.exitCode=1;
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});
