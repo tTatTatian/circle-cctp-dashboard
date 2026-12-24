@@ -62,3 +62,10 @@ export function agreeFixtureObservations<T>(a:T,b:T){
 // Historical fixture evidence is not execution or settlement authorization:
 // observed messenger provenance, token implementation identity and exact
 // transaction-index attester prestate require independent certification.
+
+// A provider's explicit lack of archive access is absence of evidence, not a
+// contradictory observation. Generic invalid parameters still fail closed.
+export function isFixtureRpcUnavailable(reason:string,details:string){
+ return /timeout|timed out|rate limit|\b429\b|\b503\b|fetch failed|network error|missing trie node|historical state (?:unavailable|not available)|pruned|archive (?:node|state) required/i.test(reason+' '+details)||
+  (reason==='Invalid parameters were provided to the RPC method.'&&/^Archive requests require a personal token\. Get one at: https:\/\/www\.allnodes\.com\/publicnode\/?$/i.test(details.trim()));
+}
