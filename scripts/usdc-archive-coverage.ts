@@ -5,7 +5,8 @@ const fixtures=[{domain:0,hash:'0x9ce7cf636fa948d58b47f72b914f872c94e6e8bc153f68
 async function main(){
  for(const fixture of fixtures){
  const network=documentedUsdcNetwork(fixture.domain);
- for(const url of network.urls){
+ const additional=fixture.domain===0?['https://eth.llamarpc.com','https://rpc.ankr.com/eth','https://ethereum.public.blockpi.network/v1/rpc/public']:['https://base.llamarpc.com','https://rpc.ankr.com/base','https://base.public.blockpi.network/v1/rpc/public','https://base.gateway.tenderly.co'];
+ for(const url of [...new Set([...network.urls,...additional])]){
  const client=createPublicClient({transport:http(url,{timeout:20000,retryCount:0})});
  try{
  const tx=await client.getTransaction({hash:fixture.hash as Hex});
