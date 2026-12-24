@@ -58,8 +58,10 @@ export async function inspectHistoricalAttestation(client:PublicClient,input:{ha
  // Ethereum layout compiled from Circle a92a2b4e7e6ef99bf0b05dca71780f5ec190e729.
  // Provenance CI 50845031530: exact runtime and immutable values matched.
  // Layout provenance is scoped to the fingerprint checked below.
+ const layout=input.domain===0?{implementation:'0xa30c41865729c248067704d4db9f38385cbe1186',hash:'0x297080a27a2eac52d1be79af05bfa640a70b9dbc80f68fbb9e8db530e44924fd'}:input.domain===6?{implementation:'0x7db629f6acc20be49a0a7565c21cc178e9ac21e3',hash:'0x1c103738027742a17d3758356fc53deff294f9ac593189e104542e781c6f04a5'}:undefined;
+ // Base and Ethereum compiler/runtime provenance: CI 51619477529.
  const nonceStorage=await (async()=>{
- if(input.domain!==0)return {status:'unsupported' as const,configurationVerified:false as const};
+ if(!layout)return {status:'unsupported' as const,configurationVerified:false as const};
  const slot=keccak256(encodeAbiParameters([{type:'bytes32'},{type:'uint256'}],[nonce,29n]));
  const before=await client.getStorageAt({address:identity.transmitter,slot,blockNumber:blockNumber-1n});
  const after=await client.getStorageAt({address:identity.transmitter,slot,blockNumber});
@@ -81,7 +83,7 @@ export async function inspectHistoricalAttestation(client:PublicClient,input:{ha
  return {status:matched?'candidate' as const:'mismatch' as const,configurationVerified:false as const};
  })().catch(()=>({status:'unavailable' as const,configurationVerified:false as const}));
  const configurationPrestate=await (async()=>{
- if(input.domain!==0||nonceStorage.status!=='candidate')return {status:'unsupported' as const,configurationVerified:false as const};
+ if(!layout||nonceStorage.status!=='candidate')return {status:'unsupported' as const,configurationVerified:false as const};
  const result:unknown=await client.request({method:'debug_traceTransaction',params:[input.hash,{tracer:'prestateTracer',tracerConfig:{diffMode:false},timeout:'10s'}]} as never);
  const obj=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==='object'&&!Array.isArray(v);
  if(!obj(result))throw Error('Invalid prestate');
@@ -89,10 +91,10 @@ export async function inspectHistoricalAttestation(client:PublicClient,input:{ha
  if(!obj(account)||!obj(account.storage))throw Error('Missing prestate storage');
  const storage=account.storage;
  const word=(key:string)=>{const v=Object.entries(storage).find(([k])=>k.toLowerCase()===key.toLowerCase())?.[1];if(typeof v!=='string'||!/^0x[0-9a-f]{64}$/i.test(v))throw Error('Missing storage word');return BigInt(v);};
- const implementationAddress='0xa30c41865729c248067704d4db9f38385cbe1186' as const;
+ const implementationAddress=layout.implementation;
  const implementationAccount=Object.entries(result).find(([key])=>key.toLowerCase()===implementationAddress)?.[1];
  const implementationCode=obj(implementationAccount)?implementationAccount.code:undefined;
- const traceCodeMatched=typeof implementationCode==='string'&&/^0x(?:[0-9a-f]{2})+$/i.test(implementationCode)&&keccak256(implementationCode as Hex)==='0x297080a27a2eac52d1be79af05bfa640a70b9dbc80f68fbb9e8db530e44924fd';
+ const traceCodeMatched=typeof implementationCode==='string'&&/^0x(?:[0-9a-f]{2})+$/i.test(implementationCode)&&keccak256(implementationCode as Hex)===layout.hash;
  const thresholdMatched=word('0x'+(4n).toString(16).padStart(64,'0'))===threshold;
  const membershipIndexes=recovered.signers.map(signer=>word(keccak256(encodeAbiParameters([{type:'address'},{type:'uint256'}],[signer,6n]))));
  const membershipMatched=membershipIndexes.every(index=>index>0n)&&new Set(membershipIndexes).size===membershipIndexes.length;
@@ -109,7 +111,7 @@ export async function inspectHistoricalAttestation(client:PublicClient,input:{ha
  }
  }
  const nonceUnused=word(nonceStorage.slot)===0n;
- const implementationMatched=word('0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc')===BigInt('0xa30c41865729c248067704d4db9f38385cbe1186');
+ const implementationMatched=word('0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc')===BigInt(layout.implementation);
  const storageLayoutAuthenticated=implementationMatched&&traceCodeMatched;
  return {status:thresholdMatched&&membershipMatched&&nonceUnused&&storageLayoutAuthenticated&&boundaryStorageMatched?'candidate' as const:'mismatch' as const,thresholdMatched,membershipMatched,nonceUnused,implementationMatched,traceCodeMatched,boundaryStorageMatched,storageLayoutAuthenticated,configurationVerified:false as const};
  })().catch(()=>({status:'unavailable' as const,configurationVerified:false as const}));

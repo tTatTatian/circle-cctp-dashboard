@@ -8,6 +8,20 @@ permissions:
   contents: read
 jobs:
   layout:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - domain: 0
+            rpc: https://ethereum.drpc.org
+            implementation: '0xa30c41865729c248067704d4db9f38385cbe1186'
+            block: 26644102
+            hash: '0x297080a27a2eac52d1be79af05bfa640a70b9dbc80f68fbb9e8db530e44924fd'
+          - domain: 6
+            rpc: https://base.drpc.org
+            implementation: '0x7Db629f6Acc20Be49a0A7565c21CC178E9Ac21e3'
+            block: 74664300
+            hash: '0x1c103738027742a17d3758356fc53deff294f9ac593189e104542e781c6f04a5'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -36,6 +50,12 @@ jobs:
           print('Upstream compiler layout matches candidate slots 4, 6, 29; deployed correspondence not established')
           PY
       - name: Compare compiled runtime with deployed implementation
+        env:
+          DOMAIN: ${{ matrix.domain }}
+          RPC: ${{ matrix.rpc }}
+          IMPLEMENTATION: ${{ matrix.implementation }}
+          BLOCK: ${{ matrix.block }}
+          EXPECTED_HASH: ${{ matrix.hash }}
         run: |
           forge build
           python3 - <<'PY'
@@ -50,10 +70,10 @@ jobs:
           pathlib.Path('compiled-runtime.hex').write_text('0x'+code.hex())
           pathlib.Path('immutable-refs.json').write_text(json.dumps(refs))
           PY
-          cast code 0xa30c41865729c248067704d4db9f38385cbe1186 --rpc-url https://ethereum.drpc.org --block 26644102 > deployed-runtime.hex
-          test "$(cast keccak "$(cat deployed-runtime.hex)")" = 0x297080a27a2eac52d1be79af05bfa640a70b9dbc80f68fbb9e8db530e44924fd
+          cast code "$IMPLEMENTATION" --rpc-url "$RPC" --block "$BLOCK" > deployed-runtime.hex
+          test "$(cast keccak "$(cat deployed-runtime.hex)")" = "$EXPECTED_HASH"
           python3 - <<'PY'
-          import json
+          import json, os
           a=bytearray.fromhex(open('compiled-runtime.hex').read().strip()[2:])
           b=bytearray.fromhex(open('deployed-runtime.hex').read().strip()[2:])
           refs=json.load(open('immutable-refs.json'))
@@ -68,9 +88,9 @@ jobs:
                   start,end=r['start'],r['start']+r['length']
                   assert end<=len(a) and end<=len(b)
                   a[start:end]=b[start:end]
-          assert sorted(immutable_values)==[0,1], immutable_values
+          assert sorted(immutable_values)==sorted([int(os.environ['DOMAIN']),1]), immutable_values
           assert a==b, 'Exact normalized runtime mismatch'
-          print('Ethereum domain and message version immutable values verified:',immutable_values)
+          print('Chain domain and message version immutable values verified:',immutable_values)
           print('Exact runtime match after immutable substitution:',a==b)
           def executable(code):
               size=int.from_bytes(code[-2:],'big')
