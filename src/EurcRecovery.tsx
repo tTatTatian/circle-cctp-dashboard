@@ -35,6 +35,9 @@ export function EurcRecovery(){
  const proof=requireMatchingSource(observations);
  requireAgreement(observations.map(o=>({intent:o.intent,speed:o.speed})));
  if(await currentWallet(provider)!==wallet)throw Error('Wallet changed');
+ const cacheKey='circle-eurc-verified-source-v1:'+wallet.toLowerCase()+':'+domain+':'+hash.toLowerCase();
+ localStorage.setItem(cacheKey,JSON.stringify({version:1,sourceTx:hash,blockHash:proof.blockHash,messageHash:proof.messageHash,sourceCallHash:proof.sourceCallHash,intent:proof.intent,speed:proof.speed,verifiedAt:Date.now(),recoveryAuthorized:false}));
+ window.dispatchEvent(new Event('circle-history-refresh'));
  setSearchStatus('Verified original EURC source: '+proof.intent.amount+' EURC · '+proof.speed+' · domain '+domain+' → '+proof.intent.destination+'. Destination settlement and recovery authorization remain pending.');
  }catch(e){setSearchStatus(e instanceof Error?e.message:'Source verification unavailable');}finally{setSearching(false);}
  }
