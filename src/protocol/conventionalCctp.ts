@@ -129,6 +129,15 @@ export async function quoteConventional(source:number,destination:number,speed:S
  return {...draft,maxFee:maxFee.toString(),createdAt:Date.now()};
 }
 // Same full route checks as review, but with no wallet and no funding movement.
+export async function probeRecoveryRoute(source:number,destination:number){
+ if(!conventionalRecoveryRoute(source,destination))throw Error('Unsupported recovery route');
+ const [src,dst]=await Promise.all([
+ independentRead(source,'recovery source identity',c=>inspectEndpoint(c,source,destination,zero)),
+ independentRead(destination,'recovery destination identity',c=>inspectEndpoint(c,destination,source,zero))
+ ]);
+ requireAgreement(src.map(r=>r.fingerprints));requireAgreement(dst.map(r=>r.fingerprints));
+ return {source,destination,status:'Independent contract identity checks passed',executionAuthorized:false};
+}
 export async function probeConventionalRoute(source:number,destination:number){
  if(!conventionalUsdcRoute({asset:'USDC',protocol:'CCTP_V2',source,destination,speed:'SLOW'}))throw Error('Unsupported route');
  const start=Date.now();
