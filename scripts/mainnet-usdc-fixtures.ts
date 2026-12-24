@@ -10,6 +10,7 @@ const err=(e:unknown)=>e instanceof Error?e.message.split('\n')[0]:String(e);
 const detail=(e:unknown)=>{const d=(e as {details?:unknown})?.details;return (typeof d==='string'?d:'').slice(0,300);};
 // Public transaction hashes observed by stage 5.366 discovery; never a settlement assertion.
 const pinnedEthereumBurns={SLOW:'0x2b14beba4aeac97ed5903b350322bdd37fdb3e67af5b1d963b8f3f8ca48b99ac',FAST:'0x6295d0cac0238d4ef4d80384c70473a14881a17a32f381123ee335224057dd6f'} as const;
+const pinnedBaseStandardBurn='0x89634c4d2da7a33588e541410cc9bcbd429883affdfe1543d678a235e9c2a744' as const;
 function peers(domain:number){
  const n=documentedUsdcNetwork(domain);
  return n.urls.slice(0,3).map(url=>createPublicClient({transport:http(url,{timeout:60000,retryCount:0,fetchFn:pacedFetch(url)})}));
@@ -56,9 +57,9 @@ async function fixture(source:number,destination:number,speed:'SLOW'|'FAST'){
  const blocked=(reason:string)=>({source,destination,speed,blocked:reason,counts,windowHours,directFailures,rejectedCalldata,executionAuthorized:false as const});
  const counts={windows:0,events:0,routeEvents:0,wrappedOrDifferentCalldata:0,directCandidates:0};
  const seen=new Set<Hex>();
- for(let window=source===0&&destination===6?-1:0;window<windowHours.length;window++){
+ for(let window=source===0&&destination===6||source===6&&destination===0&&speed==='SLOW'?-1:0;window<windowHours.length;window++){
   let hashes:Hex[];
-  if(window===-1)hashes=[pinnedEthereumBurns[speed]];
+  if(window===-1)hashes=[source===0?pinnedEthereumBurns[speed]:pinnedBaseStandardBurn];
   else{
   const toBlock=end-BigInt((windowHours[window]-1)*2)*span,fromBlock=toBlock-span+1n;
   const logs=await ss[0].getLogs({address:src.tokenMessenger,event:deposited,args:{burnToken:src.token,minFinalityThreshold:speed==='FAST'?1000:2000},fromBlock,toBlock,strict:true});
@@ -84,10 +85,12 @@ async function fixture(source:number,destination:number,speed:'SLOW'|'FAST'){
     stage='destination nonce discovery';
     const timestamp=(await ss[0].getBlock({blockNumber:sourceEvidence.blockNumber})).timestamp;
     const readTimestamp=async(blockNumber:bigint)=>(await ds[0].getBlock({blockNumber})).timestamp;
-    // Allow bounded cross-chain timestamp skew. Search at most 18,000 blocks.
+    // Allow bounded cross-chain timestamp skew. Ethereum discovery uses wider indexed-log ranges.
+    const chunk=destination===0?2000n:500n;
+    const limit=destination===0?48:36;
     let start=await findFinalizedBlockAtOrAfter(destHead.number,timestamp>120n?timestamp-120n:0n,readTimestamp);
-    for(let i=0;i<36&&start<=destHead.number;i++){
-     const stop=start+499n<destHead.number?start+499n:destHead.number;
+    for(let i=0;i<limit&&start<=destHead.number;i++){
+     const stop=start+chunk-1n<destHead.number?start+chunk-1n:destHead.number;
      const m=await ds[0].getLogs({address:dst.messageTransmitter,event:received,args:{nonce:sourceEvidence.nonce as Hex},fromBlock:start,toBlock:stop,strict:true});
      if(m.length>1)throw Error('Ambiguous destination nonce');
      if(m.length===1){destinationHash=m[0].transactionHash;break;}
