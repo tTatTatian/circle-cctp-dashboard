@@ -1,0 +1,96 @@
+import {createPublicClient,http,parseAbi,getAddress,pad,keccak256,encodeFunctionData,type Address,type Hex,type PublicClient} from 'viem';
+import {documentedUsdcNetwork} from './usdcEvmNetworks';
+import {selectRoute} from './routing';
+import {directBurnAbi,bindDirectUsdcCalldata,type DirectUsdcExpected} from './usdcV2Intent';
+import {discoverUsdcProtocolFees} from './usdcFeeDiscovery';
+type Network=ReturnType<typeof documentedUsdcNetwork>;
+const messengerAbi=parseAbi(['function localMessageTransmitter() view returns (address)','function localMinter() view returns (address)','function messageBodyVersion() view returns (uint32)','function remoteTokenMessengers(uint32) view returns (bytes32)','function getMinFeeAmount(uint256) view returns (uint256)']);
+const transmitterAbi=parseAbi(['function localDomain() view returns (uint32)','function version() view returns (uint32)','function paused() view returns (bool)','function signatureThreshold() view returns (uint256)','function getNumEnabledAttesters() view returns (uint256)']);
+const minterAbi=parseAbi(['function localTokenMessenger() view returns (address)','function getLocalToken(uint32,bytes32) view returns (address)','function paused() view returns (bool)','function burnLimitsPerMessage(address) view returns (uint256)']);
+const tokenAbi=parseAbi(['function decimals() view returns (uint8)','function paused() view returns (bool)','function balanceOf(address) view returns (uint256)','function allowance(address,address) view returns (uint256)']);
+const slot='0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc';
+const eq=(a:string,b:string)=>a.toLowerCase()===b.toLowerCase();
+const word=(address:string)=>pad(getAddress(address),{size:32});
+const validHash=(x:unknown):x is Hex=>typeof x==='string'&&/^0x[0-9a-f]{64}$/i.test(x);
+const validCode=(x:Hex|undefined):x is Hex=>!!x&&/^0x(?:[0-9a-f]{2})+$/i.test(x);
+const json=(x:unknown)=>JSON.stringify(x,(_,v)=>typeof v==='bigint'?v.toString():v);
+export function minimumFeeUnits(amount:bigint,bps:number){
+ if(amount<=0n||!Number.isFinite(bps)||bps<0||bps>=10000||!/^\d+(?:\.\d{1,3})?$/.test(String(bps)))throw Error('Unsupported fee precision');
+ const [whole,fraction='']=String(bps).split('.');
+ const scaled=BigInt(whole)*1000n+BigInt(fraction.padEnd(3,'0'));
+ return (amount*scaled+9_999_999n)/10_000_000n;
+}
+export function mainnetDirectBurnPlan(source:number,destination:number,wallet:string,amount:bigint,speed:'FAST'|'SLOW',maxFee:bigint){
+ const route=selectRoute('USDC',source,destination),src=documentedUsdcNetwork(source),dst=documentedUsdcNetwork(destination);
+ if(route.protocol!=='CCTP_V2'||!['FAST','SLOW'].includes(speed)||speed==='FAST'&&!route.fast||amount<=0n||maxFee<0n||maxFee>=amount)throw Error('Unsupported direct burn plan');
+ const account=getAddress(wallet);
+ if(BigInt(account)===0n)throw Error('Zero wallet');
+ const data=encodeFunctionData({abi:directBurnAbi,args:[amount,destination,word(account),src.token,word('0x0000000000000000000000000000000000000000'),maxFee,speed==='FAST'?1000:2000]});
+ const expected:DirectUsdcExpected={wallet:account,recipient:account,amount,sourceDomain:source,destinationDomain:destination,burnToken:src.token,sourceMessenger:src.tokenMessenger,destinationMessenger:dst.tokenMessenger,speed};
+ const tx={from:account,to:src.tokenMessenger,input:data,value:0n};
+ bindDirectUsdcCalldata(tx,expected);
+ return {tx,expected};
+}
+async function fingerprint(peer:PublicClient,address:Address,blockNumber:bigint,proxy:boolean){
+ const code=await peer.getBytecode({address,blockNumber});
+ if(!validCode(code))throw Error('Missing contract code '+address);
+ if(!proxy)return {address,hash:keccak256(code)};
+ const raw=await peer.getStorageAt({address,slot,blockNumber});
+ if(!raw||!/^0x0{24}[0-9a-f]{40}$/i.test(raw)||BigInt(raw)===0n)throw Error('Unresolved EIP-1967 implementation '+address);
+ const implementation=getAddress('0x'+raw.slice(-40)),implCode=await peer.getBytecode({address:implementation,blockNumber});
+ if(!validCode(implCode))throw Error('Missing implementation code');
+ return {address,hash:keccak256(code),implementation,implementationHash:keccak256(implCode)};
+}
+export async function inspectV2Endpoint(peer:PublicClient,local:Network,remote:Network,blockNumber:bigint,amount:bigint){
+ if(await peer.getChainId()!==local.chainId)throw Error('RPC chain mismatch');
+ const [block,finalized]=await Promise.all([peer.getBlock({blockNumber}),peer.getBlock({blockTag:'finalized'})]);
+ if(block.number!==blockNumber||!validHash(block.hash)||finalized.number<blockNumber)throw Error('Unfinalized or missing endpoint observation');
+ const m={address:getAddress(local.tokenMessenger),abi:messengerAbi,blockNumber} as const,t={address:getAddress(local.messageTransmitter),abi:transmitterAbi,blockNumber} as const,n={address:getAddress(local.tokenMinter),abi:minterAbi,blockNumber} as const,u={address:local.token,abi:tokenAbi,blockNumber} as const;
+ const [domain,version,body,transmitter,minter,remoteMessenger,localMessenger,localToken,decimals,transmitterPaused,minterPaused,tokenPaused,limit,minFee,threshold,attesterCount]=await Promise.all([
+  peer.readContract({...t,functionName:'localDomain'}),peer.readContract({...t,functionName:'version'}),peer.readContract({...m,functionName:'messageBodyVersion'}),peer.readContract({...m,functionName:'localMessageTransmitter'}),peer.readContract({...m,functionName:'localMinter'}),peer.readContract({...m,functionName:'remoteTokenMessengers',args:[remote.domain]}),
+  peer.readContract({...n,functionName:'localTokenMessenger'}),peer.readContract({...n,functionName:'getLocalToken',args:[remote.domain,word(remote.token)]}),peer.readContract({...u,functionName:'decimals'}),peer.readContract({...t,functionName:'paused'}),peer.readContract({...n,functionName:'paused'}),peer.readContract({...u,functionName:'paused'}),peer.readContract({...n,functionName:'burnLimitsPerMessage',args:[local.token]}),peer.readContract({...m,functionName:'getMinFeeAmount',args:[amount]}),peer.readContract({...t,functionName:'signatureThreshold'}),peer.readContract({...t,functionName:'getNumEnabledAttesters'})
+ ]);
+ if(domain!==local.domain||version!==1||body!==1||!eq(transmitter,local.messageTransmitter)||!eq(minter,local.tokenMinter)||!eq(remoteMessenger,word(remote.tokenMessenger))||!eq(localMessenger,local.tokenMessenger)||!eq(localToken,local.token)||decimals!==6||transmitterPaused||minterPaused||tokenPaused||limit<amount||minFee>=amount||threshold<1n||threshold>attesterCount||attesterCount>256n)throw Error('Endpoint configuration, pause state, token mapping or burn limit mismatch');
+ const fingerprints=await Promise.all([fingerprint(peer,m.address,blockNumber,true),fingerprint(peer,t.address,blockNumber,true),fingerprint(peer,n.address,blockNumber,false),fingerprint(peer,u.address,blockNumber,false)]);
+ if((await peer.getBlock({blockNumber})).hash!==block.hash)throw Error('Endpoint block changed');
+ return {domain,chainId:local.chainId,blockNumber,blockHash:block.hash,remoteDomain:remote.domain,localToken,limit,minFee,threshold,attesterCount,fingerprints};
+}
+export function requireMatchingEndpoint<T>(observations:readonly T[]){
+ if(observations.length!==2||json(observations[0])!==json(observations[1]))throw Error('Independent endpoint observations disagree');
+ return observations[0];
+}
+function peers(network:Network){
+ const urls=[...new Set(network.urls)];
+ if(urls.length<2||new URL(urls[0]).hostname===new URL(urls[1]).hostname)throw Error('Two separate public RPC endpoints required for '+network.chain);
+ return urls.slice(0,2).map(url=>createPublicClient({transport:http(url,{timeout:10000,retryCount:0})}));
+}
+async function endpointQuorum(local:Network,remote:Network,amount:bigint){
+ const clients=peers(local);
+ const heads=await Promise.all(clients.map(c=>c.getBlock({blockTag:'finalized'})));
+ const blockNumber=heads[0].number<heads[1].number?heads[0].number:heads[1].number;
+ const observation=requireMatchingEndpoint(await Promise.all(clients.map(c=>inspectV2Endpoint(c,local,remote,blockNumber,amount))));
+ return {observation,clients};
+}
+export async function inspectMainnetV2Route(source:number,destination:number,amount:bigint,wallet?:string){
+ const route=selectRoute('USDC',source,destination);
+ if(route.protocol!=='CCTP_V2'||amount<=1n)throw Error('Direct EVM V2 route and positive amount required');
+ const src=documentedUsdcNetwork(source),dst=documentedUsdcNetwork(destination);
+ const [s,d,fees]=await Promise.all([endpointQuorum(src,dst,amount),endpointQuorum(dst,src,amount),discoverUsdcProtocolFees(source,destination)]);
+ const results=await Promise.all((['SLOW','FAST'] as const).map(async speed=>{
+  const fee=speed==='SLOW'?fees.standard:fees.fast;
+  if('unavailable' in fee)return {speed,unavailable:fee.unavailable};
+  const estimated=minimumFeeUnits(amount,fee.minimumFeeBps);
+  const maxFee=estimated>s.observation.minFee?estimated:s.observation.minFee;
+  if(maxFee>=amount)return {speed,unavailable:'Minimum fee cannot fit amount'};
+  if(!wallet)return {speed,minimumFeeBps:fee.minimumFeeBps,maxFee,simulation:'Connect wallet separately to inspect balance and allowance'};
+  const {tx}=mainnetDirectBurnPlan(source,destination,wallet,amount,speed,maxFee);
+  const reads=await Promise.all(s.clients.map(async c=>{
+   const [balance,allowance,gasBalance]=await Promise.all([c.readContract({address:src.token,abi:tokenAbi,functionName:'balanceOf',args:[tx.from]}),c.readContract({address:src.token,abi:tokenAbi,functionName:'allowance',args:[tx.from,tx.to]}),c.getBalance({address:tx.from})]);
+   if(balance<amount||allowance<amount||gasBalance===0n)return {balance,allowance,gasBalance,simulation:'Insufficient balance, allowance or gas; approval not submitted'};
+   const gas=await c.estimateGas({account:tx.from,to:tx.to,data:tx.input,value:0n});
+   return {balance,allowance,gasBalance,gas,simulation:'Exact burn gas estimate succeeded; not broadcast'};
+  }));
+  return {speed,minimumFeeBps:fee.minimumFeeBps,maxFee,reads};
+ }));
+ return {source:s.observation,destination:d.observation,results,executionEnabled:false as const,warning:'Public RPC corroboration is not an audited fingerprint allowlist, historical settlement proof or transaction authorization'};
+}

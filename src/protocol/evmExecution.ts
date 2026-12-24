@@ -2,12 +2,12 @@ import {BridgeKit} from '@circle-fin/bridge-kit';
 import {getAddress,type EIP1193Provider} from 'viem';
 import {prepareEvmRoute} from './evmRoute';
 import {connectBrowserWallet} from './walletQuote';
-import {resolveExecutionCapability,verifiedMainnetCapabilities,type ExecutionRoute} from './executionCapabilities';
+import {resolveOrderedMainnetCapability,verifiedMainnetCapabilities,type ExecutionRoute} from './executionCapabilities';
 import {TransferJournal} from './journal';
 import {withRecoveryLock} from './recoveryLock';
 const serialize=(value:unknown)=>JSON.stringify(value,(_key,v)=>typeof v==='bigint'?v.toString():v);
 export async function executeEvmUsdc(provider:EIP1193Provider,route:ExecutionRoute,review:{wallet:string;recipient:string;amount:string;fees:string;createdAt:number}){
- if(route.asset!=='USDC'||route.protocol!=='CCTP_V2'||!resolveExecutionCapability(route,verifiedMainnetCapabilities))throw new Error('Route execution not verified');
+ if(route.asset!=='USDC'||route.protocol!=='CCTP_V2'||!resolveOrderedMainnetCapability(route,verifiedMainnetCapabilities))throw new Error('Route execution not verified');
  return withRecoveryLock(async()=>{
  const journal=new TransferJournal(window.localStorage,'mainnet');
  if(journal.outstanding().length)throw new Error('Recover outstanding mainnet transfer first');
