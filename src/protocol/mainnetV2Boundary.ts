@@ -1,3 +1,4 @@
+import {classifyMainnetMintAttempt} from './mainnetMintAttempt';
 import {pacedFetch} from './cctpxDestinationRpc';
 import {createPublicClient,http,parseAbi,getAddress,serializeTransaction,decodeFunctionResult,type Hex,type EIP1193Provider} from 'viem';
 import {createReviewedV2SubmissionBoundary,type V2SubmissionHooks,type ReviewedV2Tx} from './testnetSubmissionBoundary';
@@ -96,7 +97,8 @@ export function mainnetV2JournalHooks(storage:JournalStorage,id:string,route:Exe
   },
   reserveMint:nonce=>{
    const r=assertOutstanding(),k='circle-mainnet-mint-attempt:'+id;
-   if(!r.sourceTx||r.destinationTx||storage.getItem(k)!==null||!/^0x[0-9a-f]{64}$/i.test(nonce))throw Error('Destination request already reserved or invalid');
+   const classification=classifyMainnetMintAttempt(storage.getItem(k),nonce);
+   if(!r.sourceTx||r.destinationTx||classification!=='absent')throw Error(classification==='rejected'?'Explicit rejection recorded; authenticated recovery authorization required':'Destination request already reserved or invalid');
    const attempt=crypto.randomUUID();
    const raw=JSON.stringify({state:'reserved',nonce:nonce.toLowerCase(),attempt,startedAt:Date.now()});
    storage.setItem(k,raw);
