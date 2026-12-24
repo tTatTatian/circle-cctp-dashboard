@@ -1,3 +1,6 @@
+import {boundMainnetRecoveryMessage,verifyBoundMainnetRecoveryAuthorization} from './mainnetRecoveryAuthorization';
+import {bindDirectUsdcCalldata} from './usdcV2Intent';
+import {stringToHex,type EIP1193Provider} from 'viem';
 import {createPublicClient,http,fallback,getAddress,parseAbiItem,type Hex} from 'viem';
 import {documentedUsdcNetwork} from './usdcEvmNetworks';
 import {scanNonceReceipt} from './nonceReceiptScan';
@@ -42,4 +45,27 @@ export async function inspectRecordedMainnetUsdc(id:string,authorization?:Parame
  }
  if(evidence.status==='candidate-settlement-evidence')return 'Candidate finalized delivery — outstanding verification: '+outstanding(evidence);
  return evidence.status==='candidate-delivery-evidence'?'Candidate delivery — finality or authentication pending':evidence.status==='destination-evidence-required'?'Nonce consumed — destination receipt required':'Candidate unused nonce — retry remains disabled';
+}
+
+export async function authorizeRecordedMainnetInspection(id:string,provider:EIP1193Provider){
+ const record=new TransferJournal(window.localStorage,'mainnet').list().find(r=>r.id===id);
+ const raw=window.localStorage.getItem('circle-mainnet-intent:'+id);
+ if(!record||!hash(record.sourceTx)||!raw)throw Error('Recorded source transaction required');
+ const {route,review}=JSON.parse(raw);
+ if(route.asset!=='USDC'||route.protocol!=='CCTP_V2'||!['FAST','SLOW'].includes(route.speed))throw Error('Unsupported recovery route');
+ const source=network(route.source),destination=network(route.destination);
+ const wallet=getAddress(review.wallet);
+ const accounts=await provider.request({method:'eth_accounts'});
+ if(!accounts[0]||getAddress(accounts[0])!==wallet)throw Error('Connect the original source wallet first');
+ const tx=await source.client.getTransaction({hash:record.sourceTx});
+ if(tx.hash.toLowerCase()!==record.sourceTx.toLowerCase()||tx.value!==0n)throw Error('Original burn mismatch');
+ const intent={sourceDomain:source.domain,destinationDomain:destination.domain,sender:wallet,recipient:getAddress(review.recipient),burnToken:source.token,destinationToken:destination.token,amount:validateStablecoinAmount(review.amount)};
+ const {maxFee}=bindDirectUsdcCalldata(tx,{...intent,wallet,sourceMessenger:source.tokenMessenger,destinationMessenger:destination.tokenMessenger,speed:route.speed});
+ const policy={speed:route.speed as 'FAST'|'SLOW',maxFee};
+ const expiresAt=Math.floor(Date.now()/1000)+600;
+ const message=boundMainnetRecoveryMessage(intent,id,record.sourceTx,expiresAt,policy);
+ const signature=await provider.request({method:'personal_sign',params:[stringToHex(message),wallet]});
+ await verifyBoundMainnetRecoveryAuthorization(intent,id,record.sourceTx,expiresAt,policy,signature);
+ if(window.localStorage.getItem('circle-mainnet-intent:'+id)!==raw||JSON.stringify(new TransferJournal(window.localStorage,'mainnet').list().find(r=>r.id===id))!==JSON.stringify(record))throw Error('Recovery record changed during signing');
+ return {expiresAt,signature};
 }
