@@ -1,3 +1,4 @@
+import {verifyCctpxDestinationTransmitter} from './cctpxContractIdentity';
 import {documentedUsdcNetwork} from './usdcEvmNetworks';
 import {pacedFetch} from './cctpxDestinationRpc';
 import {selectRoute} from './routing';
@@ -36,15 +37,18 @@ export async function inspectMainnetTransfer(id:string,input:Input){
  const evidence=observations[0];
  const comparable=(e:typeof evidence)=>JSON.stringify({status:e.status,source:e.source,assessment:e.assessment,consumed:e.nonce.consumed,...('binding' in e?{binding:e.binding,mint:e.mint}:{})},(_,v)=>typeof v==='bigint'?v.toString():v);
  if(comparable(evidence)!==comparable(observations[1]))throw Error('Independent recovery evidence disagrees');
+ const identityBlock=evidence.binding?.finalityVerified?evidence.binding.blockNumber:observations.reduce((min,e)=>e.nonce.blockNumber<min?e.nonce.blockNumber:min,evidence.nonce.blockNumber);
+ const identities=await Promise.all(destinations.map(client=>verifyCctpxDestinationTransmitter(client,dst.domain,identityBlock)));
+ if(identities[0].blockHash!==identities[1].blockHash)throw Error('Destination contract identity block disagreement');
  const current=journal.list().find(r=>r.id===id);
  if(window.localStorage.getItem('circle-mainnet-intent:'+id)!==raw||JSON.stringify(current)!==JSON.stringify(record))throw Error('Recovery intent or journal changed during inspection');
  if(evidence.status==='unused-finalized-nonce'&&!record.destinationTx&&evidence.source.finalityVerified){
   const transmitter=documentedMainnetContracts(route.destination).messageTransmitter;
   const data=encodeFunctionData({abi:parseAbi(['function receiveMessage(bytes,bytes) returns (bool)']),args:[input.message,input.attestation]});
   const mintCandidate=validateRecoveryMint({from:review.wallet,to:transmitter,data},{wallet:review.wallet,transmitter,message:input.message,attestation:input.attestation});
-  return {...evidence,mintCandidate};
+  return {...evidence,transmitterIdentity:identities[0],mintCandidate};
  }
- return evidence;
+ return {...evidence,transmitterIdentity:identities[0]};
  });
 }
 // Read-only candidate evidence. Local storage is not authenticated; audited contract
