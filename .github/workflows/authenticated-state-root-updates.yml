@@ -1,0 +1,43 @@
+name: Authenticated state root updates
+on:
+  push:
+    paths:
+      - src/protocol/authenticatedTrieEditor.ts
+      - src/protocol/authenticatedStateRoot.ts
+      - tests/authenticatedStateRoot.test.ts
+      - scripts/check-authenticated-state-root.ts
+      - .github/workflows/authenticated-state-root-updates.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - run: npx --no-install tsx --test tests/authenticatedStateRoot.test.ts
+      - name: Recover public blockchain evidence from completed temporary archive workflow
+        uses: actions/download-artifact@v4
+        with:
+          name: temporary-ethereum-archive-witnesses
+          run-id: 51664420950
+          github-token: ${{ github.token }}
+          path: archived-witnesses
+      - name: Verify witnessed state root mutation offline
+        run: |
+          set -o pipefail
+          npx --no-install tsx scripts/check-authenticated-state-root.ts | tee authenticated-state-root-report.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: authenticated-state-root-report
+          path: authenticated-state-root-report.jsonl
+          retention-days: 90
