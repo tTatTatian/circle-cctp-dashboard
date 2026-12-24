@@ -380,7 +380,14 @@ export async function discoverConventionalBurns(wallet:Address,lookback=2000){
  for(let from=start;from<=end;from+=2000n){const to=from+1999n<end?from+1999n:end;logs.push(...await c.getLogs({address:n.tokenMessenger,event:burnDiscoveryAbi[0],args:{burnToken:n.token,depositor:getAddress(wallet)},fromBlock:from,toBlock:to,strict:true}));}
  return [...new Set(logs.map(l=>l.transactionHash).filter(isHash))].sort();
  });
- return requireAgreement(observations).map(hash=>({source,hash}));
+ const fresh=requireAgreement(observations);
+ const cacheKey='circle-discovery-v1:'+getAddress(wallet).toLowerCase()+':'+source+':'+n.token.toLowerCase();
+ // Cached hashes are discovery hints only; import still verifies canonical evidence.
+ let previous:Hex[]=[];
+ try{const stored=JSON.parse(localStorage.getItem(cacheKey)??'null');if(Array.isArray(stored?.hashes))previous=stored.hashes.filter(isHash).slice(0,10000);}catch{/* Unavailable cache does not prevent discovery. */}
+ const hashes=[...new Set([...fresh,...previous])].slice(0,10000);
+ try{localStorage.setItem(cacheKey,JSON.stringify({hashes,lastScan:{from:String(start),to:String(end)},updatedAt:Date.now()}));}catch{/* Storage failure does not authorize execution. */}
+ return hashes.map(hash=>({source,hash}));
  }));
  return {candidates:results.flatMap(r=>r.status==='fulfilled'?r.value:[]),incomplete:results.some(r=>r.status==='rejected')};
  }
