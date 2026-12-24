@@ -4,7 +4,7 @@ import {inspectCctpxDestinationWithFallback} from './cctpxDestinationReceipt';
 
 const queues=new Map<string,Promise<unknown>>();
 const sleep=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
-function pacedFetch(url:string):typeof fetch{
+export function pacedFetch(url:string):typeof fetch{
  return (input,init)=>{
  const previous=queues.get(url)??Promise.resolve();
  const task=previous.catch(()=>{}).then(async()=>{

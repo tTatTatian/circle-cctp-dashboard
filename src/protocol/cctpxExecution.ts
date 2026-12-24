@@ -2,12 +2,12 @@ import {BridgeKit,type BridgeParams} from '@circle-fin/bridge-kit';
 import {getAddress,type EIP1193Provider} from 'viem';
 import {connectBrowserWallet} from './walletQuote';
 import {evmSdkChains} from './evmRoute';
-import {resolveExecutionCapability,verifiedMainnetCapabilities,type ExecutionRoute} from './executionCapabilities';
+import {resolveOrderedMainnetCapability,verifiedMainnetCapabilities,type ExecutionRoute} from './executionCapabilities';
 import {TransferJournal} from './journal';
 import {withRecoveryLock} from './recoveryLock';
 const serialize=(v:unknown)=>JSON.stringify(v,(_k,x)=>typeof x==='bigint'?x.toString():x);
 export async function executeCctpx(provider:EIP1193Provider,route:ExecutionRoute,review:{wallet:string;recipient:string;amount:string;fees:string;createdAt:number}){
- if(route.protocol!=='CCTPX'||route.asset!=='EURC'||!resolveExecutionCapability(route,verifiedMainnetCapabilities))throw new Error('Unverified CCTPx route');
+ if(route.protocol!=='CCTPX'||route.asset!=='EURC'||!resolveOrderedMainnetCapability(route,verifiedMainnetCapabilities))throw new Error('Unverified CCTPx route');
  if(!/^\d+(\.\d+)?$/.test(review.amount)||!/[1-9]/.test(review.amount))throw new Error('Invalid amount');
  return withRecoveryLock(async()=>{
  const journal=new TransferJournal(window.localStorage,'mainnet');

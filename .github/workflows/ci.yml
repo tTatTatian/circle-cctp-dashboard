@@ -186,6 +186,16 @@ jobs:
           TS
           timeout 120s ./node_modules/.bin/tsx .ci-eurc-source.ts || echo 'Historical diagnostics timed out; no execution authorization'
           rm -f .ci-eurc-source.ts
+      - name: Mainnet V2 staged release preflight (no wallet or transactions)
+        run: |
+          ./node_modules/.bin/tsx scripts/mainnet-v2-preflight.ts > mainnet-v2-preflight.json
+          cat mainnet-v2-preflight.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mainnet-v2-preflight-evidence
+          path: mainnet-v2-preflight.json
+          if-no-files-found: error
       - name: Read-only CCTP USDC fee coverage sample
         run: |
           cat > .ci-usdc-fees.ts <<'TS'
