@@ -7,7 +7,7 @@ export function verifyStateWitness(root:Hex,address:Hex,slots:readonly Hex[],wit
  const raw=verifySecureTrieProof(root,address,witness.accountProof);
  if(raw===null)throw Error('Account absent');
  const account=fromRlp(raw,'hex');
- if(!Array.isArray(account)||account.length!==4||!account.every(x=>typeof x==='string')||toRlp(account)!==raw)throw Error('Invalid account RLP');
+ if(!Array.isArray(account)||account.length!==4||!account.every(x=>typeof x==='string')||toRlp(account as Hex[])!==raw)throw Error('Invalid account RLP');
  const [nonce,balance,storageRoot,codeHash]=account as Hex[];
  if(!/^0x[0-9a-f]{64}$/i.test(storageRoot)||!/^0x[0-9a-f]{64}$/i.test(codeHash)||storageRoot.toLowerCase()!==witness.storageHash.toLowerCase()||codeHash.toLowerCase()!==witness.codeHash.toLowerCase()||scalar(nonce)!==BigInt(witness.nonce)||scalar(balance)!==witness.balance)throw Error('Account witness mismatch');
  if(slots.length!==witness.storageProof.length||new Set(slots.map(s=>s.toLowerCase())).size!==slots.length)throw Error('Storage proof count mismatch');
