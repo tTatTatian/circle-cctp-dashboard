@@ -33,7 +33,7 @@ export function readUnifiedHistory(storage:JournalStorage){
  const hash=(x:unknown)=>typeof x==='string'&&/^0x[0-9a-f]{64}$/i.test(x);
  if(e?.version!==1||e.recoveryAuthorized!==false||!hash(e.sourceTx)||!hash(e.blockHash)||!hash(e.messageHash)||!hash(e.sourceCallHash)||!v||!/^0x[0-9a-f]{40}$/i.test(v.wallet)||v.wallet.toLowerCase()!==v.recipient?.toLowerCase()||![0,6].includes(v.source)||v.destination!==(v.source===6?0:6)||typeof v.amount!=='string'||!/^\d+(\.\d{1,6})?$/.test(v.amount)||!['FAST','SLOW'].includes(e.speed)||key!=='circle-eurc-verified-source-v1:'+v.wallet.toLowerCase()+':'+v.source+':'+e.sourceTx.toLowerCase())continue;
  if(records.some(r=>r.environment==='mainnet'&&r.sourceTx?.toLowerCase()===e.sourceTx.toLowerCase()))continue;
- records.push({id:key,state:'recovery-required',environment:'mainnet',asset:'EURC',protocol:'CCTPX',adapter:'eurc-evidence',source:v.source,destination:v.destination,amount:v.amount,speed:e.speed,wallet:v.wallet,sourceTx:e.sourceTx});
+ records.push({id:key,state:'recovery-required',environment:'mainnet',asset:'EURC',protocol:'CCTPX',adapter:'eurc-evidence',source:v.source,destination:v.destination,amount:v.amount,speed:e.speed,wallet:v.wallet,sourceTx:e.sourceTx,destinationTx:hash(e.destinationTx)?e.destinationTx:undefined});
  }
  }catch{errors.push('Imported EURC evidence unavailable; preserve local data.');}
  return {records,errors};
