@@ -1,0 +1,21 @@
+name: USDC independent runtime comparison
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - scripts/usdc-sourcify-runtime.ts
+      - .github/workflows/usdc-sourcify-runtime.yml
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx --no-install tsx scripts/usdc-sourcify-runtime.ts
