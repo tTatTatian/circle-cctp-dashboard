@@ -2,6 +2,8 @@ import {createPublicClient,http,parseAbiItem,type PublicClient,type Hex} from 'v
 import {documentedUsdcNetwork} from '../src/protocol/usdcEvmNetworks';
 import {pacedFetch} from '../src/protocol/cctpxDestinationRpc';
 import {agreeFixtureObservations,isFixtureRpcUnavailable,findFinalizedBlockAtOrAfter,directUsdcFixtureIntent,inspectDirectUsdcFixtureSource,inspectDirectUsdcFixtureDestination} from '../src/protocol/mainnetUsdcFixture';
+import {bindDirectUsdcIntent} from '../src/protocol/usdcV2Intent';
+import {inspectSourceMessage} from '../src/protocol/sourceReceipt';
 import {inspectHistoricalAttestation} from '../src/protocol/cctpxHistoricalAttestation';
 const deposited=parseAbiItem('event DepositForBurn(address indexed burnToken,uint256 amount,address indexed depositor,bytes32 mintRecipient,uint32 destinationDomain,bytes32 destinationTokenMessenger,bytes32 destinationCaller,uint256 maxFee,uint32 indexed minFinalityThreshold,bytes hookData)');
 const received=parseAbiItem('event MessageReceived(address indexed caller,uint32 sourceDomain,bytes32 indexed nonce,bytes32 sender,uint32 indexed finalityThresholdExecuted,bytes messageBody)');
@@ -39,13 +41,13 @@ async function observe<T>(domain:number,clients:PublicClient[],inspect:(p:Public
 // Read-only call-trace diagnostics; never used as execution authorization.
 async function inspectWrappedCalls(peer:PublicClient,hash:Hex,source:number,destination:number){
  const raw=await peer.request({method:'debug_traceTransaction',params:[hash,{tracer:'callTracer',timeout:'15s'}]} as never) as unknown;
- const stack:unknown[]=[raw];let visited=0;const candidates:unknown[]=[];
+ const stack:unknown[]=[raw];let visited=0;const candidates:Array<{from:string;to:string;input:Hex;value:string}>=[];
  while(stack.length){
   const item=stack.pop();if(!item||typeof item!=='object'||++visited>4096)throw Error('Invalid or oversized call trace');
   const f=item as {type?:string;from?:string;to?:string;input?:Hex;value?:string;error?:string;calls?:unknown[]};
   if(f.error)continue;
   if(f.type==='CALL'&&f.to?.toLowerCase()===documentedUsdcNetwork(source).tokenMessenger.toLowerCase()&&f.from&&hex(f.input)){
-   try{directUsdcFixtureIntent({from:f.from,to:f.to,input:f.input,value:BigInt(f.value??'0x0')},source,destination,'FAST');candidates.push({from:f.from,to:f.to,input:f.input});}catch{}
+   try{directUsdcFixtureIntent({from:f.from,to:f.to,input:f.input,value:BigInt(f.value??'0x0')},source,destination,'FAST');candidates.push({from:f.from,to:f.to,input:f.input,value:f.value??'0x0'});}catch{}
   }
   if(Array.isArray(f.calls))stack.push(...f.calls);
  }
@@ -92,7 +94,7 @@ async function fixture(source:number,destination:number,speed:'SLOW'|'FAST'){
    let destinationHash:Hex|undefined,stage='source transaction',sourceVerified=false,sourceUnavailable:string[]=[];
    try{
     const tx=await ss[0].getTransaction({hash:sourceHash});
-    try{directUsdcFixtureIntent(tx,source,destination,speed);}catch(e){counts.wrappedOrDifferentCalldata++;const reason=err(e);rejectedCalldata[reason]=(rejectedCalldata[reason]??0)+1;if(wrappedCandidates.length<96)wrappedCandidates.push({hash:sourceHash,to:tx.to,selector:tx.input.slice(0,10),reason});if(sourceHash===pinnedBaseFastBurn){const internalCalls=await Promise.all(ss.map(async p=>{try{return await inspectWrappedCalls(p,sourceHash,source,destination);}catch(e){return {unavailable:err(e)};}}));let circleMessage:unknown;try{const a=await attest(source,sourceHash);circleMessage={message:a.message,attestation:a.attestation,authorization:false};}catch(e){circleMessage={unavailable:err(e)};}Object.assign(wrappedCandidates[wrappedCandidates.length-1],{internalCalls,circleMessage});}continue;}
+    try{directUsdcFixtureIntent(tx,source,destination,speed);}catch(e){counts.wrappedOrDifferentCalldata++;const reason=err(e);rejectedCalldata[reason]=(rejectedCalldata[reason]??0)+1;if(wrappedCandidates.length<96)wrappedCandidates.push({hash:sourceHash,to:tx.to,selector:tx.input.slice(0,10),reason});if(sourceHash===pinnedBaseFastBurn){const internalCalls=await Promise.all(ss.map(async p=>{try{return await inspectWrappedCalls(p,sourceHash,source,destination);}catch(e){return {unavailable:err(e)};}}));let circleMessage:unknown;try{const a=await attest(source,sourceHash);const bindings=await Promise.all(internalCalls.map(async result=>{try{if(!('candidates' in result)||!result.candidates||result.candidates.length!==1)throw Error('Unique internal burn unavailable');const c=result.candidates[0];const tx={...c,value:BigInt(c.value)};const expected=directUsdcFixtureIntent(tx,source,destination,'FAST');const bound=bindDirectUsdcIntent(tx,a.message,expected);return {nonce:bound.nonce,feeExecuted:bound.feeExecuted.toString(),amount:expected.amount.toString(),authorization:false};}catch(e){return {unavailable:err(e)};}}));const receipts=await Promise.all(ss.map(async p=>{try{const r=await inspectSourceMessage(p,{chainId:src.chainId,hash:sourceHash,transmitter:src.messageTransmitter,attestedMessage:a.message});return {blockNumber:r.blockNumber.toString(),logIndex:r.logIndex};}catch(e){return {unavailable:err(e)};}}));circleMessage={message:a.message,attestation:a.attestation,bindings,receipts,authorization:false};}catch(e){circleMessage={unavailable:err(e)};}Object.assign(wrappedCandidates[wrappedCandidates.length-1],{internalCalls,circleMessage});}continue;}
     counts.directCandidates++;
     stage='Circle attestation';
     const att=await attest(source,sourceHash);
