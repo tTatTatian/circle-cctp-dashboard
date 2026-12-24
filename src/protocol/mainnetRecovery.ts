@@ -1,5 +1,6 @@
 import {selectRoute} from './routing';
-import {getAddress,type Hex} from 'viem';
+import {validateRecoveryMint} from './mainnetRecoverySubmission';
+import {getAddress,encodeFunctionData,parseAbi,type Hex} from 'viem';
 import {TransferJournal} from './journal';
 import {withRecoveryLock} from './recoveryLock';
 import {inspectRecovery} from './recoveryPipeline';
@@ -28,6 +29,12 @@ export async function inspectMainnetTransfer(id:string,input:Input){
  const evidence=await inspectRecovery(input);
  const current=journal.list().find(r=>r.id===id);
  if(window.localStorage.getItem('circle-mainnet-intent:'+id)!==raw||JSON.stringify(current)!==JSON.stringify(record))throw Error('Recovery intent or journal changed during inspection');
+ if(evidence.status==='unused-finalized-nonce'&&!record.destinationTx&&evidence.source.finalityVerified){
+  const transmitter=documentedMainnetContracts(route.destination).messageTransmitter;
+  const data=encodeFunctionData({abi:parseAbi(['function receiveMessage(bytes,bytes) returns (bool)']),args:[input.message,input.attestation]});
+  const mintCandidate=validateRecoveryMint({from:review.wallet,to:transmitter,data},{wallet:review.wallet,transmitter,message:input.message,attestation:input.attestation});
+  return {...evidence,mintCandidate};
+ }
  return evidence;
  });
 }
