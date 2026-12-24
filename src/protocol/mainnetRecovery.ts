@@ -37,6 +37,13 @@ export async function inspectMainnetTransfer(id:string,input:Input,authorization
  const peers=(n:typeof src)=>[...new Map(n.urls.map(url=>[new URL(url).hostname,url])).values()].slice(0,2).map(url=>createPublicClient({transport:http(url,{timeout:60000,retryCount:0,fetchFn:pacedFetch(url)})}));
  const sources=peers(src),destinations=peers(dst);
  if(sources.length!==2||destinations.length!==2)throw Error('Independent recovery RPCs unavailable');
+ if(getAddress(input.expected.burnToken)!==getAddress(src.token)||getAddress(input.destinationToken)!==getAddress(dst.token)||getAddress(input.sourceTransmitter)!==getAddress(src.messageTransmitter)||getAddress(input.destinationTransmitter)!==getAddress(dst.messageTransmitter)||input.sourceChainId!==src.chainId||input.destinationChainId!==dst.chainId)throw Error('Recovery input differs from documented native USDC route');
+ const sourceTransactions=await Promise.all(sources.map(async client=>{
+ const original=await client.getTransaction({hash:record.sourceTx as Hex});
+ if(original.hash.toLowerCase()!==record.sourceTx!.toLowerCase()||original.blockHash!==tx.blockHash||original.blockNumber!==tx.blockNumber||original.value!==0n||original.input.toLowerCase()!==tx.input.toLowerCase()||getAddress(original.from)!==getAddress(tx.from)||!original.to||!tx.to||getAddress(original.to)!==getAddress(tx.to))throw Error('Independent source burn transaction disagreement');
+ return original.hash;
+ }));
+ if(sourceTransactions.length!==2)throw Error('Source transaction quorum unavailable');
  const observations=await Promise.all(sources.map((source,i)=>inspectRecovery({...input,source,destination:destinations[i]})));
  const evidence=observations[0];
  const comparable=(e:typeof evidence)=>JSON.stringify({status:e.status,source:e.source,assessment:e.assessment,consumed:e.nonce.consumed,...('binding' in e?{binding:e.binding,mint:e.mint}:{})},(_,v)=>typeof v==='bigint'?v.toString():v);
