@@ -53,6 +53,15 @@ export async function inspectMainnetTransfer(id:string,input:Input,authorization
  ...destinations.map(client=>verifyNativeUsdcIdentity(client,dst.domain,identityBlock))
  ]):null;
  if(tokenIdentities&&(tokenIdentities[0].blockHash!==sourceIdentities?.[0].blockHash||tokenIdentities[1].blockHash!==sourceIdentities?.[1].blockHash||tokenIdentities[2].blockHash!==identities[0].blockHash||tokenIdentities[3].blockHash!==identities[1].blockHash))throw Error('Token and transmitter identity block disagreement');
+ const deliveryTransactions=input.destinationHash&&evidence.status==='candidate-settlement-evidence'?await Promise.all(destinations.map(async client=>{
+ const hash=input.destinationHash!;
+ const tx=await client.getTransaction({hash});
+ const receipt=await client.getTransactionReceipt({hash});
+ const expectedData=encodeFunctionData({abi:parseAbi(['function receiveMessage(bytes,bytes) returns (bool)']),args:[input.message,input.attestation]});
+ if(tx.hash.toLowerCase()!==hash.toLowerCase()||receipt.transactionHash.toLowerCase()!==hash.toLowerCase()||receipt.status!=='success'||!tx.to||getAddress(tx.to)!==getAddress(dst.messageTransmitter)||tx.value!==0n||tx.input.toLowerCase()!==expectedData.toLowerCase()||tx.blockHash!==receipt.blockHash||tx.blockNumber!==receipt.blockNumber||receipt.blockHash!==identities[0].blockHash||receipt.blockNumber!==identityBlock)throw Error('Exact direct destination delivery mismatch');
+ return {hash:tx.hash,blockHash:receipt.blockHash,transactionIndex:receipt.transactionIndex};
+ })):null;
+ if(deliveryTransactions&&JSON.stringify(deliveryTransactions[0])!==JSON.stringify(deliveryTransactions[1]))throw Error('Destination transaction identity disagreement');
  const authorizationEvidence=authorization?await verifyBoundMainnetRecoveryAuthorization({
  sourceDomain:src.domain,destinationDomain:dst.domain,sender:getAddress(review.wallet),recipient:getAddress(review.recipient),burnToken:src.token,destinationToken:dst.token,amount:input.expected.amount
  },id,record.sourceTx as Hex,authorization.expiresAt,{speed:route.speed,maxFee:bound.maxFee},authorization.signature):null;
@@ -66,7 +75,7 @@ export async function inspectMainnetTransfer(id:string,input:Input,authorization
  historicalAttestationVerified:historical?.every(x=>x.attestationVerified)===true,
  // Trace agreement alone is not independent execution proof.
  transactionPrestateVerified:false,
- tokenIdentityVerified:tokenIdentities?.every(x=>x.identityVerified)===true,intentAuthenticated:authorizationEvidence?.inspectionOnly===true,exactDeliveryVerified:false
+ tokenIdentityVerified:tokenIdentities?.every(x=>x.identityVerified)===true,intentAuthenticated:authorizationEvidence?.inspectionOnly===true,exactDeliveryVerified:deliveryTransactions!==null&&tokenIdentities?.every(x=>x.identityVerified)===true
  });
  const current=journal.list().find(r=>r.id===id);
  if(window.localStorage.getItem('circle-mainnet-intent:'+id)!==raw||JSON.stringify(current)!==JSON.stringify(record))throw Error('Recovery intent or journal changed during inspection');
