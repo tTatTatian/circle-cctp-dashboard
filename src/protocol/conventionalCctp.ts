@@ -1,0 +1,326 @@
+import {createPublicClient,http,getAddress,pad,keccak256,parseAbi,encodeFunctionData,decodeFunctionResult,decodeEventLog,formatUnits,toHex,type Address,type Hex,type EIP1193Provider,type PublicClient} from 'viem';
+import {documentedUsdcNetwork} from './usdcEvmNetworks';
+import {mainnetDirectBurnPlan,minimumFeeUnits,isPublicRpcUnavailable} from './mainnetV2Preflight';
+import {bindDirectUsdcCalldata,bindDirectUsdcIntent} from './usdcV2Intent';
+import {inspectCanonicalSourceMessage} from './sourceReceipt';
+import {discoverUsdcProtocolFees} from './usdcFeeDiscovery';
+import {validateStablecoinAmount} from './bridgeKit';
+import {withRecoveryLock} from './recoveryLock';
+import {TransferJournal} from './journal';
+import {pacedFetch} from './cctpxDestinationRpc';
+import {inspectAttesters} from './attesterConfig';
+import {verifyAttesterSignatures} from './attesterVerification';
+import type {ExecutionRoute} from './executionCapabilities';
+export type Speed='SLOW'|'FAST';
+export function conventionalUsdcRoute(route:ExecutionRoute){
+ return route.asset==='USDC'&&route.protocol==='CCTP_V2'&&((route.source===6&&route.destination===0)||(route.source===0&&route.destination===6))&&(route.speed==='SLOW'||route.speed==='FAST');
+}
+export type ConventionalReview={source:number;destination:number;speed:Speed;wallet:Address;amount:string;maxFee:string;createdAt:number};
+export type ConventionalRecord=ConventionalReview&{id:string;phase:'approval'|'burn'|'mint'|'settled'|'cancelled';approvalHash?:Hex;sourceHash?:Hex;mintHash?:Hex;pending?:'approval'|'burn'|'mint';pendingNonce?:number;mintMessage?:Hex;mintAttestation?:Hex;};
+const key='circle-conventional-usdc-v1';
+const abi=parseAbi(['function decimals() view returns (uint8)','function paused() view returns (bool)','function balanceOf(address) view returns (uint256)','function allowance(address,address) view returns (uint256)','function approve(address,uint256) returns (bool)','event Transfer(address indexed from,address indexed to,uint256 value)']);
+const messengerAbi=parseAbi(['function getMinFeeAmount(uint256) view returns (uint256)','function localMinter() view returns (address)','function localMessageTransmitter() view returns (address)','function messageBodyVersion() view returns (uint32)','function remoteTokenMessengers(uint32) view returns (bytes32)']);
+const minterAbi=parseAbi(['function burnLimitsPerMessage(address) view returns (uint256)','function getLocalToken(uint32,bytes32) view returns (address)','function localTokenMessenger() view returns (address)','function paused() view returns (bool)']);
+const receiveAbi=parseAbi(['function localDomain() view returns (uint32)','function version() view returns (uint32)','function paused() view returns (bool)','function receiveMessage(bytes,bytes) returns (bool)','function usedNonces(bytes32) view returns (uint256)']);
+const zero='0x0000000000000000000000000000000000000000';
+const eq=(a:string,b:string)=>a.toLowerCase()===b.toLowerCase();
+const isHash=(v:unknown):v is Hex=>typeof v==='string'&&/^0x[0-9a-f]{64}$/i.test(v);
+function assertReview(r:ConventionalReview){
+ if(!conventionalUsdcRoute({...r,asset:'USDC',protocol:'CCTP_V2'}))throw Error('Unsupported conventional CCTP route');
+ const amount=validateStablecoinAmount(r.amount), wallet=getAddress(r.wallet);
+ if(wallet===zero||!/^\d+$/.test(r.maxFee)||BigInt(r.maxFee)>=amount)throw Error('Invalid transfer intent');
+ return {amount,wallet,maxFee:BigInt(r.maxFee)};
+}
+// Separate public RPC hosts; no fallback masquerading as independent confirmation.
+async function peers(domain:number):Promise<PublicClient[]>{
+ const n=documentedUsdcNetwork(domain);
+ const urls=[...new Map(n.urls.map(url=>[new URL(url).hostname,url])).values()];
+ if(urls.length<2)throw Error('Independent RPC verification unavailable');
+ const candidates=urls.map(url=>createPublicClient({transport:http(url,{timeout:60000,retryCount:0,fetchFn:pacedFetch(url)})}));
+ const online=await Promise.all(candidates.map(async c=>{try{if(await c.getChainId()!==n.chainId)throw Error('Independent RPC chain ID mismatch');return c;}catch(e){if(isPublicRpcUnavailable(e))return null;throw e;}}));
+ const clients=online.filter(c=>c!==null).slice(0,2);
+ if(clients.length!==2)throw Error('Two independent RPCs must be available');
+ return clients;
+}
+const min=(xs:bigint[])=>xs.reduce((a,b)=>a<b?a:b);
+export function requireAgreement<T>(xs:T[]):T{
+ if(xs.length!==2||JSON.stringify(xs[0],(_,v)=>typeof v==='bigint'?v.toString():v)!==JSON.stringify(xs[1],(_,v)=>typeof v==='bigint'?v.toString():v))throw Error('Independent RPC observations disagree');
+ return xs[0];
+}
+async function inspectEndpoint(c:PublicClient,domain:number,remoteDomain:number,wallet:Address){
+ const n=documentedUsdcNetwork(domain),remote=documentedUsdcNetwork(remoteDomain);
+ const [tokenCode,messengerCode,transmitterCode,minterCode,localDomain,remoteMessenger,localToken,minter,transmitter,decimals,tokenPaused,minterPaused,transmitterPaused,balance,gas,limit,version,bodyVersion,localMessenger]=await Promise.all([
+ c.getBytecode({address:n.token}),c.getBytecode({address:n.tokenMessenger}),c.getBytecode({address:n.messageTransmitter}),c.getBytecode({address:n.tokenMinter}),
+ c.readContract({address:n.messageTransmitter,abi:receiveAbi,functionName:'localDomain'}),
+ c.readContract({address:n.tokenMessenger,abi:messengerAbi,functionName:'remoteTokenMessengers',args:[remoteDomain]}),
+ c.readContract({address:n.tokenMinter,abi:minterAbi,functionName:'getLocalToken',args:[remoteDomain,pad(remote.token,{size:32})]}),
+ c.readContract({address:n.tokenMessenger,abi:messengerAbi,functionName:'localMinter'}),
+ c.readContract({address:n.tokenMessenger,abi:messengerAbi,functionName:'localMessageTransmitter'}),
+ c.readContract({address:n.token,abi,functionName:'decimals'}),
+ c.readContract({address:n.token,abi,functionName:'paused'}),
+ c.readContract({address:n.tokenMinter,abi:minterAbi,functionName:'paused'}),
+ c.readContract({address:n.messageTransmitter,abi:receiveAbi,functionName:'paused'}),
+ c.readContract({address:n.token,abi,functionName:'balanceOf',args:[wallet]}),
+ c.getBalance({address:wallet}),
+ c.readContract({address:n.tokenMinter,abi:minterAbi,functionName:'burnLimitsPerMessage',args:[n.token]}),
+ c.readContract({address:n.messageTransmitter,abi:receiveAbi,functionName:'version'}),
+ c.readContract({address:n.tokenMessenger,abi:messengerAbi,functionName:'messageBodyVersion'}),
+ c.readContract({address:n.tokenMinter,abi:minterAbi,functionName:'localTokenMessenger'})
+ ] as const);
+ if([tokenCode,messengerCode,transmitterCode,minterCode].some(x=>!x||x==='0x')||localDomain!==domain||version!==1||bodyVersion!==1||!eq(localMessenger,n.tokenMessenger)||!eq(remoteMessenger,pad(remote.tokenMessenger,{size:32}))||!eq(localToken,n.token)||!eq(minter,n.tokenMinter)||!eq(transmitter,n.messageTransmitter)||decimals!==6||tokenPaused||minterPaused||transmitterPaused)throw Error('Circle endpoint identity, domain or pause verification failed');
+ const slot='0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc';
+ const implementations=await Promise.all([n.tokenMessenger,n.messageTransmitter].map(async address=>{
+  const raw=await c.getStorageAt({address,slot});
+  if(!raw||!/^0x0{24}[0-9a-f]{40}$/i.test(raw)||BigInt(raw)===0n)throw Error('Circle proxy implementation unavailable');
+  const implementation=getAddress('0x'+raw.slice(-40)),code=await c.getBytecode({address:implementation});
+  if(!code||code==='0x')throw Error('Circle implementation code unavailable');
+  return {implementation,codeHash:keccak256(code)};
+ }));
+ return {balance,gas,limit,fingerprints:{codes:[tokenCode!,messengerCode!,transmitterCode!,minterCode!].map(code=>keccak256(code)),implementations}};
+
+}
+export function conventionalRecords():ConventionalRecord[]{
+ const raw=localStorage.getItem(key);if(!raw)return [];
+ const data=JSON.parse(raw);if(!Array.isArray(data))throw Error('Invalid conventional history');
+ for(const r of data){
+  assertReview(r);
+  if(typeof r.id!=='string'||!['approval','burn','mint','settled','cancelled'].includes(r.phase)||r.pending!==undefined&&!['approval','burn','mint'].includes(r.pending)||[r.approvalHash,r.sourceHash,r.mintHash].some(h=>h!==undefined&&!isHash(h)))throw Error('Invalid conventional history');
+ }
+ if(data.filter(r=>!['settled','cancelled'].includes(r.phase)).length>1||new Set(data.map(r=>r.id)).size!==data.length||data.some(r=>r.pending!==undefined&&!Number.isSafeInteger(r.pendingNonce)||r.sourceHash&&r.phase==='approval'||r.mintHash&&!r.sourceHash||r.phase==='settled'&&(!r.sourceHash||!r.mintHash)||r.phase==='cancelled'&&r.pending))throw Error('Inconsistent conventional journal');
+ const hashes=data.flatMap(r=>[r.approvalHash,r.sourceHash,r.mintHash].filter(Boolean).map((h:string)=>h.toLowerCase()));
+ if(new Set(hashes).size!==hashes.length)throw Error('Duplicate transaction hash in conventional history');
+ return data;
+}
+function save(r:ConventionalRecord){
+ const rows=conventionalRecords();
+ localStorage.setItem(key,JSON.stringify([...rows.filter(x=>x.id!==r.id),r]));
+}
+function active(){return conventionalRecords().filter(r=>!['settled','cancelled'].includes(r.phase));}
+export async function currentWallet(provider:EIP1193Provider,connect=false){
+ const accounts=await provider.request({method:connect?'eth_requestAccounts':'eth_accounts'});
+ if(!accounts[0])throw Error('Connect wallet first');return getAddress(accounts[0]);
+}
+async function walletOn(provider:EIP1193Provider,wallet:Address,domain:number){
+ const chain=documentedUsdcNetwork(domain).chainId;
+ if(await currentWallet(provider)!==wallet)throw Error('Connected wallet changed');
+ if(Number(await provider.request({method:'eth_chainId'}))!==chain)await provider.request({method:'wallet_switchEthereumChain',params:[{chainId:toHex(chain)}]});
+ if(await currentWallet(provider)!==wallet||Number(await provider.request({method:'eth_chainId'}))!==chain)throw Error('Wallet or network changed');
+}
+async function fastAllowance(){
+ const res=await fetch('https://iris-api.circle.com/v2/fastBurn/USDC/allowance',{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)});
+ if(!res.ok)throw Error('Fast allowance unavailable');
+ const {allowance}=await res.json();
+ if(typeof allowance!=='number'||!Number.isFinite(allowance)||allowance<0||allowance>Number.MAX_SAFE_INTEGER/1e6)throw Error('Invalid Fast allowance');
+ return BigInt(Math.floor(allowance*1e6));
+}
+export async function quoteConventional(source:number,destination:number,speed:Speed,wallet:Address,amount:string):Promise<ConventionalReview>{
+ const draft={source,destination,speed,wallet,amount,maxFee:'0',createdAt:Date.now()};
+ const {amount:units}=assertReview(draft);
+ const src=documentedUsdcNetwork(source);
+ const [sourcePeers,destinationPeers,feeInfo]=await Promise.all([peers(source),peers(destination),discoverUsdcProtocolFees(source,destination)]);
+ const [sourceReads,destinationReads]=await Promise.all([Promise.all(sourcePeers.map(c=>inspectEndpoint(c,source,destination,wallet))),Promise.all(destinationPeers.map(c=>inspectEndpoint(c,destination,source,wallet)))]);
+ requireAgreement(sourceReads.map(r=>r.fingerprints));requireAgreement(destinationReads.map(r=>r.fingerprints));
+ if(units>min(sourceReads.map(x=>x.balance))||units>min(sourceReads.map(x=>x.limit)))throw Error('Amount exceeds wallet balance or Circle per-message burn limit');
+ if(sourceReads.some(x=>x.gas===0n)||destinationReads.some(x=>x.gas===0n))throw Error('Native ETH required on both chains for wallet gas');
+ const fee=speed==='FAST'?feeInfo.fast:feeInfo.standard;
+ if('unavailable' in fee)throw Error(fee.unavailable);
+ let maxFee=minimumFeeUnits(units,fee.minimumFeeBps);
+ const minimums=await Promise.all(sourcePeers.map(c=>c.readContract({address:src.tokenMessenger,abi:messengerAbi,functionName:'getMinFeeAmount',args:[units]}).catch(()=>null)));
+ if(minimums.some(x=>x===null)&&minimums.some(x=>x!==null))throw Error('Independent minimum fee reads disagree');
+ for(const value of minimums)if(value!==null&&value>maxFee)maxFee=value;
+ if(speed==='FAST'&&units>await fastAllowance())throw Error('Circle Fast allowance insufficient; choose Standard or wait');
+ if(maxFee>=units)throw Error('Fee exceeds amount');
+ return {...draft,maxFee:maxFee.toString(),createdAt:Date.now()};
+}
+export async function maxConventional(source:number,destination:number,speed:Speed,wallet:Address){
+ if(!conventionalUsdcRoute({asset:'USDC',protocol:'CCTP_V2',source,destination,speed}))throw Error('Unsupported route');
+ const reads=await Promise.all((await peers(source)).map(c=>inspectEndpoint(c,source,destination,wallet)));
+ requireAgreement(reads.map(r=>r.fingerprints));
+ let max=min(reads.flatMap(r=>[r.balance,r.limit]));
+ if(speed==='FAST'){const allowance=await fastAllowance();if(allowance<max)max=allowance;}
+ return formatUnits(max,6);
+}
+export function validateConventionalCalldata(r:ConventionalReview,kind:'approval'|'burn'|'mint',domain:number,to:Address,data:Hex,mint?:{message:Hex;attestation:Hex}){
+ const {amount,wallet,maxFee}=assertReview(r),src=documentedUsdcNetwork(r.source),dst=documentedUsdcNetwork(r.destination);
+ if(kind==='approval'){
+  if(domain!==r.source||!eq(to,src.token)||!eq(data,encodeFunctionData({abi,functionName:'approve',args:[src.tokenMessenger,amount]})))throw Error('Exact approval calldata mismatch');
+ }else if(kind==='burn'){
+  const {tx,expected}=mainnetDirectBurnPlan(r.source,r.destination,wallet,amount,r.speed,maxFee);
+  if(domain!==r.source||!eq(to,src.tokenMessenger)||!eq(data,tx.input)||bindDirectUsdcCalldata({from:wallet,to,input:data},expected).maxFee!==maxFee)throw Error('Exact burn calldata mismatch');
+ }else{
+  if(!mint||domain!==r.destination||!eq(to,dst.messageTransmitter)||!eq(data,encodeFunctionData({abi:receiveAbi,functionName:'receiveMessage',args:[mint.message,mint.attestation]})))throw Error('Exact mint calldata mismatch');
+ }
+}
+async function send(provider:EIP1193Provider,r:ConventionalRecord,kind:'approval'|'burn'|'mint',domain:number,to:Address,data:Hex,mint?:{message:Hex;attestation:Hex}){
+ validateConventionalCalldata(r,kind,domain,to,data,mint);
+ const clients=await peers(domain),{wallet}=assertReview(r);
+ await walletOn(provider,wallet,domain);
+ const req={account:wallet,to,data,value:0n} as const;
+ const observations=await Promise.all(clients.map(async c=>{
+  const [gas,fees,balance,sim,nonce,latest]=await Promise.all([c.estimateGas(req),c.estimateFeesPerGas(),c.getBalance({address:wallet}),c.call(req),c.getTransactionCount({address:wallet,blockTag:'pending'}),c.getTransactionCount({address:wallet,blockTag:'latest'})]);
+  if(gas<=0n||fees.maxFeePerGas===undefined||fees.maxFeePerGas<=0n||balance<gas*fees.maxFeePerGas)throw Error('Insufficient estimated transaction gas');
+  if(kind==='approval'&&(!sim.data||decodeFunctionResult({abi,functionName:'approve',data:sim.data})!==true)||kind==='mint'&&(!sim.data||decodeFunctionResult({abi:receiveAbi,functionName:'receiveMessage',data:sim.data})!==true))throw Error('Contract simulation rejected');
+  if(nonce<latest||!Number.isSafeInteger(nonce))throw Error('Invalid account nonce');
+  return {nonce,latest};
+ }));
+ const {nonce}=requireAgreement(observations);
+ await walletOn(provider,wallet,domain);
+ validateConventionalCalldata(r,kind,domain,to,data,mint);
+ r.pending=kind;r.pendingNonce=nonce;if(kind==='mint'&&mint){r.mintMessage=mint.message;r.mintAttestation=mint.attestation;}save(r);
+ try{
+ const hash=await provider.request({method:'eth_sendTransaction',params:[{from:wallet,to,data,value:'0x0',nonce:toHex(nonce),chainId:toHex(documentedUsdcNetwork(domain).chainId)}]});
+ if(!isHash(hash))throw Error('Wallet returned no transaction hash; inspect wallet history');
+ if(kind==='approval')r.approvalHash=hash;
+ else if(kind==='burn'){r.sourceHash=hash;r.phase='mint';}
+ else r.mintHash=hash;
+ delete r.pending;delete r.pendingNonce;save(r);
+ return hash;
+ }catch(e){if(e&&typeof e==='object'&&'code' in e&&e.code===4001){delete r.pending;delete r.pendingNonce;save(r);}throw e;}
+}
+async function sourceStep(provider:EIP1193Provider,r:ConventionalRecord){
+ const {amount,wallet,maxFee}=assertReview(r),src=documentedUsdcNetwork(r.source);
+ if(r.pending||r.sourceHash)throw Error('Existing request must be reconciled; never repeat a burn');
+ const fresh=await quoteConventional(r.source,r.destination,r.speed,wallet,r.amount);
+ if(BigInt(fresh.maxFee)>maxFee)throw Error('Circle fee increased above reviewed cap');
+ const clients=await peers(r.source);
+ if(r.approvalHash){
+  const evidence=await Promise.all(clients.map(async c=>{
+   const receipt=await c.getTransactionReceipt({hash:r.approvalHash!});
+   const tx=await c.getTransaction({hash:r.approvalHash!});
+   if(!tx.to||!eq(tx.from,wallet)||tx.value!==0n||tx.blockHash!==receipt.blockHash||(await c.getBlock({blockNumber:receipt.blockNumber})).hash!==receipt.blockHash)throw Error('Approval receipt identity mismatch');
+   validateConventionalCalldata(r,'approval',r.source,tx.to,tx.input);
+   return {status:receipt.status,blockHash:receipt.blockHash};
+  }));
+  const receipt=requireAgreement(evidence);
+  if(receipt.status!=='success')throw Error('Approval failed: cancel unburned transfer and review again');
+ }
+ const allowance=requireAgreement(await Promise.all(clients.map(c=>c.readContract({address:src.token,abi,functionName:'allowance',args:[wallet,src.tokenMessenger]}))));
+ if(allowance!==amount){
+  if(r.approvalHash)throw Error('Exact approval not effective or changed');
+  return send(provider,r,'approval',r.source,src.token,encodeFunctionData({abi,functionName:'approve',args:[src.tokenMessenger,amount]}));
+ }
+ r.phase='burn';save(r);
+ const {tx}=mainnetDirectBurnPlan(r.source,r.destination,wallet,amount,r.speed,maxFee);
+ return send(provider,r,'burn',r.source,getAddress(tx.to),tx.input);
+}
+export async function beginConventional(provider:EIP1193Provider,review:ConventionalReview){
+ return withRecoveryLock(async()=>{
+ assertReview(review);
+ if(active().length||new TransferJournal(localStorage,'mainnet').outstanding().length)throw Error('An existing mainnet transfer needs reconciliation');
+ if(Date.now()-review.createdAt>120000||Date.now()<review.createdAt)throw Error('Quote expired; refresh');
+ const r:ConventionalRecord={...review,id:crypto.randomUUID(),phase:'approval'};
+ save(r);return sourceStep(provider,r);
+ });
+}
+async function sourceBound(r:ConventionalRecord,message:Hex){
+ if(!r.sourceHash)throw Error('Missing source transaction hash');
+ const {amount,wallet,maxFee}=assertReview(r);
+ const src=documentedUsdcNetwork(r.source),clients=await peers(r.source);
+ const {expected}=mainnetDirectBurnPlan(r.source,r.destination,wallet,amount,r.speed,maxFee);
+ const verified=await Promise.all(clients.map(async c=>{
+  const original=await c.getTransaction({hash:r.sourceHash!});
+  if(original.value!==0n||!eq(original.hash,r.sourceHash!))throw Error('Source transaction mismatch');
+  const proof=bindDirectUsdcIntent(original,message,expected);
+  if(proof.maxFee!==maxFee)throw Error('Fee intent mismatch');
+  const canonical=await inspectCanonicalSourceMessage(c,{chainId:src.chainId,hash:r.sourceHash!,transmitter:src.messageTransmitter,attestedMessage:message});
+  if(original.blockNumber!==canonical.blockNumber||!original.blockHash||(r.speed==='SLOW'&&!canonical.finalityVerified))throw Error('Waiting for source confirmation/finality');
+  const receipt=await c.getTransactionReceipt({hash:r.sourceHash!});
+  if(receipt.blockHash!==original.blockHash)throw Error('Source receipt and transaction differ');
+  return {proof,blockHash:receipt.blockHash,logIndex:canonical.logIndex};
+ }));
+ const {proof}=requireAgreement(verified);
+ return {proof,amount,wallet};
+}
+async function recordedMint(r:ConventionalRecord){
+ if(!r.mintMessage||!r.mintAttestation||!/^0x(?:[0-9a-f]{2})+$/i.test(r.mintMessage)||!/^0x(?:[0-9a-f]{2})+$/i.test(r.mintAttestation))throw Error('Missing reserved mint message and attestation');
+ // Successful canonical receiveMessage independently proves historical signature
+ // acceptance on-chain; do not require that a later Iris API response be identical.
+ const bound=await sourceBound(r,r.mintMessage);
+ return {message:r.mintMessage,attestation:r.mintAttestation,...bound};
+}
+async function attested(r:ConventionalRecord){
+ if(!r.sourceHash)throw Error('Missing source transaction hash');
+ const response=await fetch('https://iris-api.circle.com/v2/messages/'+r.source+'?transactionHash='+r.sourceHash,{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)});
+ if(!response.ok)throw Error('Circle attestation is not ready');
+ const data=await response.json(),item=data?.messages?.[0];
+ if(!Array.isArray(data.messages)||data.messages.length!==1||item.status!=='complete'||typeof item.message!=='string'||typeof item.attestation!=='string'||!/^0x(?:[0-9a-f]{2})+$/i.test(item.message)||!/^0x(?:[0-9a-f]{2})+$/i.test(item.attestation))throw Error('Waiting for a unique complete attestation from Circle');
+ const message=item.message as Hex,attestation=item.attestation as Hex;
+ const {proof,amount,wallet}=await sourceBound(r,message);
+ const dst=documentedUsdcNetwork(r.destination);
+ // Verify Circle signatures against on-chain enabled attesters on both independent destination RPCs.
+ const configs=await Promise.all((await peers(r.destination)).map(async c=>{
+  const endpoint=await inspectEndpoint(c,r.destination,r.source,wallet);
+  const config=await inspectAttesters(c,dst.messageTransmitter,dst.chainId);
+  const signers=await verifyAttesterSignatures(message,attestation,config.enabled,config.threshold);
+  return {fingerprints:endpoint.fingerprints,threshold:config.threshold,enabled:[...config.enabled].sort(),signers};
+ }));
+ requireAgreement(configs);
+ return {message,attestation,proof,amount,wallet};
+}
+export async function continueConventional(provider:EIP1193Provider,id:string){
+ return withRecoveryLock(async()=>{
+ const r=active().find(x=>x.id===id);if(!r||r.pending)throw Error('No safe resumable transfer; inspect wallet for any unknown submission');
+ if(!r.sourceHash)return sourceStep(provider,r);
+ const sourceState=requireAgreement(await Promise.all((await peers(r.source)).map(async c=>{
+  const [receipt,tx]=await Promise.all([c.getTransactionReceipt({hash:r.sourceHash!}),c.getTransaction({hash:r.sourceHash!})]);
+  if(!tx.to||!eq(tx.from,r.wallet)||tx.value!==0n||tx.blockHash!==receipt.blockHash||(await c.getBlock({blockNumber:receipt.blockNumber})).hash!==receipt.blockHash)throw Error('Source receipt identity mismatch');
+  validateConventionalCalldata(r,'burn',r.source,tx.to,tx.input);
+  if(receipt.status==='reverted'&&(await c.getBlock({blockTag:'finalized'})).number<receipt.blockNumber)throw Error('Waiting for source revert finality');
+  return {status:receipt.status,hash:receipt.blockHash};
+ })));
+ if(sourceState.status==='reverted'){r.phase='cancelled';save(r);return 'Burn reverted and independently finalized; no USDC was burned.';}
+ const dst=documentedUsdcNetwork(r.destination),clients=await peers(r.destination);
+ const {message,attestation,proof,amount,wallet}=r.mintHash?await recordedMint(r):await attested(r);
+ const used=requireAgreement(await Promise.all(clients.map(c=>c.readContract({address:dst.messageTransmitter,abi:receiveAbi,functionName:'usedNonces',args:[proof.nonce as Hex]}))));
+ if(r.mintHash){
+  const evidence=await Promise.all(clients.map(async c=>{
+   const [receipt,tx]=await Promise.all([c.getTransactionReceipt({hash:r.mintHash!}),c.getTransaction({hash:r.mintHash!})]);
+   if((await c.getBlock({blockNumber:receipt.blockNumber})).hash!==receipt.blockHash||tx.blockHash!==receipt.blockHash||receipt.transactionHash!==tx.hash)throw Error('Destination receipt is not canonical');
+   if(!tx.to||!eq(tx.to,dst.messageTransmitter)||!eq(tx.from,wallet)||tx.value!==0n)throw Error('Destination transaction identity mismatch');
+   validateConventionalCalldata(r,'mint',r.destination,tx.to,tx.input,{message,attestation});
+   if(receipt.status==='reverted'){
+    const finalized=await c.getBlock({blockTag:'finalized'});
+    if(finalized.number<receipt.blockNumber||used!==0n)throw Error('Wait for finalized revert and unused nonce');
+    return {status:'reverted',blockHash:receipt.blockHash};
+   }
+   if(used!==1n)throw Error('Destination nonce not consumed');
+   const transfers=receipt.logs.filter(l=>eq(l.address,dst.token)).flatMap(l=>{try{const event=decodeEventLog({abi,data:l.data,topics:l.topics});return event.eventName==='Transfer'&&eq(event.args.from,zero)&&eq(event.args.to,wallet)?[event.args.value]:[];}catch{return [];}});
+   if(transfers.length!==1||transfers[0]!==amount-proof.feeExecuted)throw Error('Exact USDC mint receipt not verified');
+   return {status:'success',blockHash:receipt.blockHash,received:transfers[0].toString()};
+  }));
+  const receipt=requireAgreement(evidence);
+  if(receipt.status==='reverted'){delete r.mintHash;delete r.mintMessage;delete r.mintAttestation;save(r);return 'Mint reverted; review and retry the same burn.';}
+  r.phase='settled';save(r);return 'USDC minted; both RPCs confirmed destination receipt and nonce.';
+ }
+ if(used!==0n)throw Error('Message nonce already consumed; verify destination transaction; do not mint again');
+ return send(provider,r,'mint',r.destination,dst.messageTransmitter,encodeFunctionData({abi:receiveAbi,functionName:'receiveMessage',args:[message,attestation]}),{message,attestation});
+ });
+}
+// Hash recovery does not infer a failure or release an unknown reservation. It
+// accepts only the exact reserved wallet transaction verified on both RPCs.
+export async function recoverConventionalHash(id:string,hash:Hex){
+ return withRecoveryLock(async()=>{
+ const r=active().find(x=>x.id===id);
+ if(!r||!r.pending||!Number.isSafeInteger(r.pendingNonce)||!isHash(hash))throw Error('No unresolved wallet request or invalid transaction hash');
+ const kind=r.pending,domain=kind==='mint'?r.destination:r.source;
+ const mint=kind==='mint'?await recordedMint(r):undefined;
+ const observations=await Promise.all((await peers(domain)).map(async c=>{
+  const tx=await c.getTransaction({hash});
+  if(!tx.to||!eq(tx.from,r.wallet)||tx.nonce!==r.pendingNonce||tx.value!==0n||!eq(tx.hash,hash))throw Error('Transaction differs from reserved wallet request');
+  validateConventionalCalldata(r,kind,domain,tx.to,tx.input,mint);
+  return {hash:tx.hash,nonce:tx.nonce,input:tx.input,to:tx.to};
+ }));
+ requireAgreement(observations);
+ if(kind==='approval')r.approvalHash=hash;
+ else if(kind==='burn'){r.sourceHash=hash;r.phase='mint';}
+ else r.mintHash=hash;
+ delete r.pending;delete r.pendingNonce;save(r);
+ });
+}
+export async function cancelConventional(id:string){
+ return withRecoveryLock(async()=>{
+ const r=active().find(x=>x.id===id);
+ if(!r||r.pending||r.sourceHash)throw Error('Cannot cancel a potentially broadcast burn');
+ r.phase='cancelled';save(r);
+ });
+}
