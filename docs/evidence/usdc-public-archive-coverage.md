@@ -13,3 +13,6 @@ Base standard destination fixture: 0xdc0e9aeaa49902f940013cc31d2ca62302ad0ebdfc9
 | 6 | base.drpc.org | RPC request failed |
 
 These are fixture-specific observations, not general provider capability guarantees. A successful workflow means diagnostics ran, not that settlement was authenticated. No independent execution proof or authorization established. No paid endpoint required or provisioned by this run.
+
+## Expanded run 51630453666 (job 159588168163)
+Both eth.drpc.org and base.drpc.org returned transactionPrestateMatched=true, trace/configuration/nonce candidate. Ethereum Tenderly and Base PublicNode, BlockPI and Tenderly returned nonce candidate but trace/configuration unavailable. Remaining requests failed. Base dRPC success after previous failure demonstrates intermittent availability. No second matching trace provider per chain, no independent execution proof. Do not promote these observations to authenticated settlement.
