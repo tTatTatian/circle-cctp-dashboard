@@ -12,7 +12,8 @@ const entries=[
   "token": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
   "urls": [
    "https://ethereum-rpc.publicnode.com",
-   "https://eth.drpc.org"
+   "https://eth.drpc.org",
+   "https://mainnet.gateway.tenderly.co"
   ]
  },
  {
@@ -49,6 +50,7 @@ const entries=[
   "token": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
   "urls": [
    "https://base-rpc.publicnode.com",
+   "https://mainnet.base.org",
    "https://base.drpc.org"
   ]
  },

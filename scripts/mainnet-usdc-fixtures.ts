@@ -1,0 +1,88 @@
+import {createPublicClient,http,parseAbiItem,type PublicClient,type Hex} from 'viem';
+import {documentedUsdcNetwork} from '../src/protocol/usdcEvmNetworks';
+import {pacedFetch} from '../src/protocol/cctpxDestinationRpc';
+import {agreeFixtureObservations,directUsdcFixtureIntent,inspectDirectUsdcFixtureSource,inspectDirectUsdcFixtureDestination} from '../src/protocol/mainnetUsdcFixture';
+import {inspectHistoricalAttestation} from '../src/protocol/cctpxHistoricalAttestation';
+const deposited=parseAbiItem('event DepositForBurn(address indexed burnToken,uint256 amount,address indexed depositor,bytes32 mintRecipient,uint32 destinationDomain,bytes32 destinationTokenMessenger,bytes32 destinationCaller,uint256 maxFee,uint32 indexed minFinalityThreshold,bytes hookData)');
+const received=parseAbiItem('event MessageReceived(address indexed caller,uint32 sourceDomain,bytes32 indexed nonce,bytes32 sender,uint32 indexed finalityThresholdExecuted,bytes messageBody)');
+const hex=(x:unknown):x is Hex=>typeof x==='string'&&/^0x(?:[0-9a-f]{2})+$/i.test(x);
+const err=(e:unknown)=>e instanceof Error?e.message.split('\n')[0]:String(e);
+function peers(domain:number){
+ const n=documentedUsdcNetwork(domain);
+ return n.urls.slice(0,2).map(url=>createPublicClient({transport:http(url,{timeout:60000,retryCount:0,fetchFn:pacedFetch(url)})}));
+}
+async function attest(source:number,hash:Hex){
+ const url=new URL('https://iris-api.circle.com/v2/messages/'+source);url.searchParams.set('transactionHash',hash);
+ const r=await fetch(url,{signal:AbortSignal.timeout(10000),cache:'no-store',redirect:'error'});
+ if(!r.ok)throw Error('Circle lookup HTTP '+r.status);
+ const data=await r.json(),item=data?.messages?.[0];
+ if(data?.messages?.length!==1||item.status!=='complete'||!hex(item.message)||!hex(item.attestation))throw Error('Unique complete Circle message unavailable');
+ return {message:item.message as Hex,attestation:item.attestation as Hex};
+}
+// Locate the first destination block at/after source time using bounded binary
+// search. All queried blocks are at or before the finalized upper bound.
+async function findTime(peer:PublicClient,head:bigint,timestamp:bigint,secondsPerBlock:bigint){
+ const latest=await peer.getBlock({blockNumber:head});
+ if(latest.timestamp<timestamp)throw Error('Destination finalized head predates source');
+ const estimated=(latest.timestamp-timestamp)/secondsPerBlock;
+ let lo=head>estimated*2n+500n?head-estimated*2n-500n:0n,hi=head;
+ if((await peer.getBlock({blockNumber:lo})).timestamp>timestamp)throw Error('Destination time search window insufficient');
+ for(let i=0;i<24&&lo<hi;i++){const mid=(lo+hi)/2n;const b=await peer.getBlock({blockNumber:mid});if(b.timestamp<timestamp)lo=mid+1n;else hi=mid;}
+ if(lo!==hi)throw Error('Destination time search incomplete');
+ return lo;
+}
+async function fixture(source:number,destination:number,speed:'SLOW'|'FAST'){
+ const src=documentedUsdcNetwork(source),dst=documentedUsdcNetwork(destination),ss=peers(source),ds=peers(destination);
+ if(await ss[0].getChainId()!==src.chainId||await ds[0].getChainId()!==dst.chainId)throw Error('Discovery RPC chain mismatch');
+ const [sourceHead,destHead]=await Promise.all([ss[0].getBlock({blockTag:'finalized'}),ds[0].getBlock({blockTag:'finalized'})]);
+ const sourceSeconds=source===6?2n:12n,destinationSeconds=destination===6?2n:12n;
+ const end=sourceHead.number-3600n/sourceSeconds,span=1800n/sourceSeconds;
+ let attempts=0,last='No matching direct finalized burn';
+ const counts={windows:0,events:0,routeEvents:0,wrappedOrDifferentCalldata:0,directCandidates:0};
+ for(let window=0;window<6;window++){
+  const toBlock=end-BigInt(window)*span,fromBlock=toBlock-span+1n;
+  const logs=await ss[0].getLogs({address:src.tokenMessenger,event:deposited,args:{burnToken:src.token,minFinalityThreshold:speed==='FAST'?1000:2000},fromBlock,toBlock,strict:true});
+  counts.windows++;counts.events+=logs.length;
+  const routeLogs=logs.filter(x=>x.args.destinationDomain===destination&&x.args.hookData==='0x'&&BigInt(x.args.destinationCaller)===0n);
+  counts.routeEvents+=routeLogs.length;
+  for(const log of routeLogs.slice(0,24)){
+   if(++attempts>96)return {source,destination,speed,blocked:'Discovery candidate bound exceeded: '+last,counts,executionAuthorized:false};
+   try{
+    const sourceHash=log.transactionHash,tx=await ss[0].getTransaction({hash:sourceHash});
+    try{directUsdcFixtureIntent(tx,source,destination,speed);}catch(e){counts.wrappedOrDifferentCalldata++;last=err(e);continue;}
+    counts.directCandidates++;
+    const att=await attest(source,sourceHash);
+    const sourceEvidence=agreeFixtureObservations(...await Promise.all(ss.map(peer=>inspectDirectUsdcFixtureSource(peer,{source,destination,speed,sourceHash,message:att.message}))) as [Awaited<ReturnType<typeof inspectDirectUsdcFixtureSource>>,Awaited<ReturnType<typeof inspectDirectUsdcFixtureSource>>]);
+    const timestamp=(await ss[0].getBlock({blockNumber:sourceEvidence.blockNumber})).timestamp;
+    let start=await findTime(ds[0],destHead.number,timestamp,destinationSeconds);
+    let destinationHash:Hex|undefined;
+    for(let i=0;i<12&&start<=destHead.number;i++){
+     const stop=start+499n<destHead.number?start+499n:destHead.number;
+     const m=await ds[0].getLogs({address:dst.messageTransmitter,event:received,args:{nonce:sourceEvidence.nonce as Hex},fromBlock:start,toBlock:stop,strict:true});
+     if(m.length>1)throw Error('Ambiguous destination nonce');
+     if(m.length===1){destinationHash=m[0].transactionHash;break;}
+     start=stop+1n;
+    }
+    if(!destinationHash){last='Destination nonce not located in bounded finalized window';continue;}
+    const input={sourceEvidence,destinationHash,...att};
+    const destinationEvidence=agreeFixtureObservations(...await Promise.all(ds.map(peer=>inspectDirectUsdcFixtureDestination(peer,input))) as [Awaited<ReturnType<typeof inspectDirectUsdcFixtureDestination>>,Awaited<ReturnType<typeof inspectDirectUsdcFixtureDestination>>]);
+    // The historical trace blocker is deliberately reported separately; a
+    // normal finalized receipt and signature check do not prove exact prestate.
+    const historical=await Promise.all(ds.map(async peer=>{try{const p=await inspectHistoricalAttestation(peer,{hash:destinationHash!,chainId:dst.chainId,domain:destination,...att});return {trace:p.traceEvidence.status,configuration:p.configurationPrestate.status,nonceStorage:p.nonceStorage.status};}catch(e){return {unavailable:err(e)};}}));
+    return {source,destination,speed,sourceHash,destinationHash,sourceEvidence,destinationEvidence,historical,counts,executionAuthorized:false};
+   }catch(e){last=err(e);}
+  }
+ }
+ return {source,destination,speed,blocked:last,counts,executionAuthorized:false};
+}
+async function main(){
+ const results=[];
+ const sourceArg=Number(process.argv[2]),destinationArg=Number(process.argv[3]),speedArg=process.argv[4];
+ if(![0,6].includes(sourceArg)||![0,6].includes(destinationArg)||sourceArg===destinationArg||speedArg!=='SLOW'&&speedArg!=='FAST')throw Error('Provide one fixture route and speed');
+ for(const [source,destination] of [[sourceArg,destinationArg]])for(const speed of [speedArg]){
+  try{results.push(await fixture(source,destination,speed));}
+  catch(e){results.push({source,destination,speed,blocked:err(e),executionAuthorized:false});}
+ }
+ console.log(JSON.stringify({version:1,results},(_,v)=>typeof v==='bigint'?v.toString():v,2));
+}
+main().catch(e=>{console.error(err(e));process.exitCode=1;});

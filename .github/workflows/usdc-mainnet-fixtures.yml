@@ -1,0 +1,39 @@
+name: USDC mainnet receipt evidence
+on:
+  pull_request:
+    paths:
+      - 'src/protocol/mainnetUsdcFixture.ts'
+      - 'scripts/mainnet-usdc-fixtures.ts'
+      - '.github/workflows/usdc-mainnet-fixtures.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - {source: 6, destination: 0, speed: SLOW}
+          - {source: 6, destination: 0, speed: FAST}
+          - {source: 0, destination: 6, speed: SLOW}
+          - {source: 0, destination: 6, speed: FAST}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - name: Observe existing public finalized transfers only
+        run: |
+          ./node_modules/.bin/tsx scripts/mainnet-usdc-fixtures.ts ${{ matrix.source }} ${{ matrix.destination }} ${{ matrix.speed }} > mainnet-usdc-fixtures.json
+          cat mainnet-usdc-fixtures.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mainnet-usdc-receipt-${{ matrix.source }}-${{ matrix.destination }}-${{ matrix.speed }}
+          path: mainnet-usdc-fixtures.json
+          if-no-files-found: error
