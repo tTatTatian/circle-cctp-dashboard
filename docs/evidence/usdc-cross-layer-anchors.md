@@ -1,0 +1,6 @@
+# Stage 5.385 cross-layer anchor diagnostics
+- Reconstruct the Ethereum beacon header SSZ root from its five fields; bind to the next execution block EIP-4788 parent beacon root. Check the supplied beacon execution payload fields and transaction trie against the execution header. The beacon body SSZ root and validator signatures remain unverified.
+- Extract the Base L1 attributes deposit from a fully verified L2 transaction trie, check source hash and packed Ecotone/Isthmus/Jovian fields, then verify origin L1 header hash, height, timestamp and fee.
+- For the post-Isthmus Base fixture, prove the L2ToL1MessagePasser account against the supplied state root, compare the storage root to the header withdrawalsRoot and construct the version-zero output root.
+Neither the origin nor a computed output root demonstrates that the exact L2 block was committed on Ethereum. Finalized consensus trust, L1 output game/derivation verification and transaction-index replay remain unresolved. No authorization or journal changes.
+References: https://eips.ethereum.org/EIPS/eip-4788 ; https://specs.optimism.io/protocol/ecotone/l1-attributes.html ; https://specs.optimism.io/protocol/isthmus/l1-attributes.html ; https://specs.optimism.io/protocol/jovian/l1-attributes.html ; https://specs.optimism.io/protocol/proposals.html .
