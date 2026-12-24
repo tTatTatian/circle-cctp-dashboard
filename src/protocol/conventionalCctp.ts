@@ -394,9 +394,13 @@ export async function discoverConventionalBurns(wallet:Address,lookback=2000,bac
  let start=resume>requestedStart?resume:requestedStart;
  let scanEnd=end;
  if(backfill){if(!checkpoint)throw Error('Complete a recent scan before historical backfill');if(checkpoint.from===0n)return (JSON.parse(localStorage.getItem(cacheKey)??'null').hashes as Hex[]).map(hash=>({source,hash}));scanEnd=checkpoint.from-1n;start=scanEnd>=1999n?scanEnd-1999n:0n;}
+ let previous:Hex[]=[];
+ try{const stored=JSON.parse(localStorage.getItem(cacheKey)??'null');if(Array.isArray(stored?.hashes))previous=stored.hashes.filter(isHash).slice(0,10000);}catch{}
+ let hashes=previous;
+ for(let batch=start;batch<=scanEnd;batch+=500n){const batchEnd=batch+499n<scanEnd?batch+499n:scanEnd;
  const observations=await independentRead(source,'recent wallet burns',async c=>{
  const logs:{transactionHash:Hex|null}[]=[];
- for(let from=start;from<=scanEnd;from+=500n){const to=from+499n<scanEnd?from+499n:scanEnd;
+ for(let from=batch;from<=batchEnd;from+=500n){const to=batchEnd;
  const readRange=async(lo:bigint,hi:bigint):Promise<void>=>{
  try{logs.push(...await c.getLogs({address:n.tokenMessenger,event:burnDiscoveryAbi[0],args:{burnToken:n.token,depositor:getAddress(wallet)},fromBlock:lo,toBlock:hi,strict:true}));}
  catch(e){if(hi-lo<25n||!/range|limit|too many|timeout|timed out|413|response size/i.test(String(e)))throw e;const mid=(lo+hi)/2n;await readRange(lo,mid);await readRange(mid+1n,hi);}
@@ -404,13 +408,13 @@ export async function discoverConventionalBurns(wallet:Address,lookback=2000,bac
  await readRange(from,to);
  }
  return [...new Set(logs.map(l=>l.transactionHash).filter(isHash))].sort();
- },Math.min(240000,Math.max(30000,Number(scanEnd-start+1n)*12)));
+ },30000);
  const fresh=requireAgreement(observations);
- // Cached hashes are discovery hints only; import still verifies canonical evidence.
- let previous:Hex[]=[];
- try{const stored=JSON.parse(localStorage.getItem(cacheKey)??'null');if(Array.isArray(stored?.hashes))previous=stored.hashes.filter(isHash).slice(0,10000);}catch{/* Unavailable cache does not prevent discovery. */}
- const hashes=[...new Set([...fresh,...previous])].slice(0,10000);
- try{localStorage.setItem(cacheKey,JSON.stringify({hashes,lastScan:{from:String(backfill?start:checkpoint?.from??start),to:String(backfill?checkpoint!.to:end)},updatedAt:Date.now()}));}catch{/* Storage failure does not authorize execution. */}
+ hashes=[...new Set([...fresh,...hashes])].slice(0,10000);
+ // Persist only contiguous verified coverage; backfill is committed after the whole older range succeeds.
+ if(!backfill||batchEnd===scanEnd){try{localStorage.setItem(cacheKey,JSON.stringify({hashes,lastScan:{from:String(backfill?start:checkpoint?.from??start),to:String(backfill?checkpoint!.to:batchEnd)},updatedAt:Date.now()}));}catch{}}
+ if(batchEnd<scanEnd)await new Promise(resolve=>setTimeout(resolve,750));
+ }
  return hashes.map(hash=>({source,hash}));
  }));
  return {candidates:results.flatMap(r=>r.status==='fulfilled'?r.value:[]),incomplete:results.some(r=>r.status==='rejected'),failures:results.flatMap((r,i)=>r.status==='rejected'?[{source:[...new Set(domains)][i],reason:r.reason instanceof Error?r.reason.message.split('\n')[0]:'Unknown RPC scan error'}]:[])};
