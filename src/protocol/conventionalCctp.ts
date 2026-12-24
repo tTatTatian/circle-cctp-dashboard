@@ -131,14 +131,16 @@ export async function quoteConventional(source:number,destination:number,speed:S
 export async function probeConventionalRoute(source:number,destination:number){
  if(!conventionalUsdcRoute({asset:'USDC',protocol:'CCTP_V2',source,destination,speed:'SLOW'}))throw Error('Unsupported route');
  const start=Date.now();
- const [src,dst,fees]=await Promise.all([
- independentRead(source,'source route',c=>inspectEndpoint(c,source,destination,zero)),
+ const [src,dst,fees,allowance]=await Promise.all([
+ independentRead(source,'source route',c=>inspectEndpoint(c,source,destination,zero,1000000n)),
  independentRead(destination,'destination route',c=>inspectEndpoint(c,destination,source,zero)),
- discoverUsdcProtocolFees(source,destination)
+ discoverUsdcProtocolFees(source,destination),fastAllowance()
  ]);
  requireAgreement(src.map(r=>r.fingerprints));requireAgreement(dst.map(r=>r.fingerprints));
  if('unavailable' in fees.standard||'unavailable' in fees.fast)throw Error('Circle fee quote unavailable');
- return {status:'Two independent RPCs verified on each chain; no transaction authorized',source,destination,elapsedMs:Date.now()-start,standard:fees.standard,fast:fees.fast};
+ const minimums=src.map(r=>r.onchainFee);
+ if(minimums.some(x=>x===null)&&minimums.some(x=>x!==null))throw Error('Independent minimum fee reads disagree');
+ return {status:'Two independent RPCs verified on each chain; no transaction authorized',source,destination,elapsedMs:Date.now()-start,standard:fees.standard,fast:fees.fast,fastAllowanceUnits:allowance.toString(),onchainFeeFloorUnits:minimums.map(v=>v===null?null:v.toString())};
 }
 export async function maxConventional(source:number,destination:number,speed:Speed,wallet:Address){
  if(!conventionalUsdcRoute({asset:'USDC',protocol:'CCTP_V2',source,destination,speed}))throw Error('Unsupported route');
