@@ -413,7 +413,7 @@ export async function discoverConventionalBurns(wallet:Address,lookback=2000,bac
  try{localStorage.setItem(cacheKey,JSON.stringify({hashes,lastScan:{from:String(backfill?start:checkpoint?.from??start),to:String(backfill?checkpoint!.to:end)},updatedAt:Date.now()}));}catch{/* Storage failure does not authorize execution. */}
  return hashes.map(hash=>({source,hash}));
  }));
- return {candidates:results.flatMap(r=>r.status==='fulfilled'?r.value:[]),incomplete:results.some(r=>r.status==='rejected')};
+ return {candidates:results.flatMap(r=>r.status==='fulfilled'?r.value:[]),incomplete:results.some(r=>r.status==='rejected'),failures:results.flatMap((r,i)=>r.status==='rejected'?[{source:[...new Set(domains)][i],reason:r.reason instanceof Error?r.reason.message.split('\n')[0]:'Unknown RPC scan error'}]:[])};
  }
 
  // Read-only status inspection; never authorizes a mint or marks a consumed nonce settled.
