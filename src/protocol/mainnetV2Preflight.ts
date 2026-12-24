@@ -61,15 +61,35 @@ export function requireMatchingEndpoint<T>(observations:readonly T[]){
  return observations[0];
 }
 function peers(network:Network){
- const urls=[...new Set(network.urls)];
- if(urls.length<2||new URL(urls[0]).hostname===new URL(urls[1]).hostname)throw Error('Two separate public RPC endpoints required for '+network.chain);
- return urls.slice(0,2).map(url=>createPublicClient({transport:http(url,{timeout:60000,retryCount:0,fetchFn:pacedFetch(url)})}));
+ const urls=[...new Map(network.urls.map(url=>[new URL(url).hostname,url])).values()];
+ if(urls.length<2)throw Error('Two separate public RPC endpoints required for '+network.chain);
+ return urls.slice(0,3).map(url=>({url,client:createPublicClient({transport:http(url,{timeout:60000,retryCount:0,fetchFn:pacedFetch(url)})})}));
+}
+export function isPublicRpcUnavailable(error:unknown){
+ const e=error as {shortMessage?:string;details?:string;message?:string};
+ return /request timed out|request took too long|timeout|http request failed|rpc request failed|rate limit|429|503|fetch failed|network error/i.test([e?.shortMessage,e?.details,e?.message].filter(Boolean).join(' '));
 }
 async function endpointQuorum(local:Network,remote:Network,amount:bigint){
- const clients=peers(local);
- const heads=await Promise.all(clients.map(c=>c.getBlock({blockTag:'finalized'})));
- const blockNumber=heads[0].number<heads[1].number?heads[0].number:heads[1].number;
- const observation=requireMatchingEndpoint(await Promise.all(clients.map(async(c,i)=>{try{return await inspectV2Endpoint(c,local,remote,blockNumber,amount);}catch(e){const error=e as {shortMessage?:string;details?:string;message?:string};throw Error(local.chain+' '+new URL(local.urls[i]).hostname+': '+(error.shortMessage??error.message??String(e))+' '+(error.details??''));}})));
+ const candidates=peers(local);
+ const failures:string[]=[];
+ const heads=await Promise.all(candidates.map(async row=>{
+  try{const [chainId,head]=await Promise.all([row.client.getChainId(),row.client.getBlock({blockTag:'finalized'})]);if(chainId!==local.chainId)throw Error('RPC chain mismatch');return {...row,head};}
+  catch(e){if(!isPublicRpcUnavailable(e))throw e;failures.push(new URL(row.url).hostname+': unavailable');return null;}
+ }));
+ const available=heads.filter(x=>x!==null);
+ if(available.length<2)throw Error(local.chain+' fewer than two public RPCs: '+failures.join('; '));
+ const blockNumber=available.reduce((min,row)=>row.head.number<min?row.head.number:min,available[0].head.number);
+ const observations:Awaited<ReturnType<typeof inspectV2Endpoint>>[]=[];
+ const clients:PublicClient[]=[];
+ for(let i=0;i<available.length&&observations.length<2;i+=2){
+  const pair=await Promise.all(available.slice(i,i+2).map(async row=>{
+   try{return {client:row.client,observation:await inspectV2Endpoint(row.client,local,remote,blockNumber,amount)};}
+   catch(e){if(!isPublicRpcUnavailable(e))throw e;failures.push(new URL(row.url).hostname+': unavailable');return null;}
+  }));
+  for(const row of pair)if(row){clients.push(row.client);observations.push(row.observation);}
+ }
+ if(observations.length<2)throw Error(local.chain+' independent RPC evidence unavailable: '+failures.join('; '));
+ const observation=requireMatchingEndpoint(observations);
  return {observation,clients};
 }
 export async function inspectMainnetV2Route(source:number,destination:number,amount:bigint,wallet?:string){

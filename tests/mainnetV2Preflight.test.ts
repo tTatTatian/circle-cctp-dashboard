@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {minimumFeeUnits,mainnetDirectBurnPlan,requireMatchingEndpoint} from '../src/protocol/mainnetV2Preflight';
+import {minimumFeeUnits,mainnetDirectBurnPlan,requireMatchingEndpoint,isPublicRpcUnavailable} from '../src/protocol/mainnetV2Preflight';
 import {bindDirectUsdcCalldata} from '../src/protocol/usdcV2Intent';
 import {resolveOrderedMainnetCapability,rolloutStage,type VerifiedCapability,type ExecutionRoute} from '../src/protocol/executionCapabilities';
 const wallet='0x'+'1'.repeat(40);
@@ -35,4 +35,10 @@ test('mainnet release order cannot skip prerequisite directions or speeds',()=>{
  const v1:ExecutionRoute={asset:'USDC',source:0,destination:4,protocol:'CCTP_V1',speed:'SLOW'};
  assert.equal(rolloutStage(v1),null);assert.equal(rolloutStage({...v1,source:4,destination:0,speed:'FAST'}),null);
  assert.equal(rolloutStage({...v1,source:4,destination:0}),4);
+});
+
+test('public endpoint fallback is limited to transport failures, never mismatched contract or chain evidence',()=>{
+ assert.equal(isPublicRpcUnavailable(new Error('RPC Request failed. You reached Public endpoint rate limit')),true);
+ assert.equal(isPublicRpcUnavailable(new Error('The request took too long to respond.')),true);
+ for(const reason of ['RPC chain mismatch','Endpoint configuration mismatch','Independent endpoint observations disagree','Unresolved EIP-1967 implementation'])assert.equal(isPublicRpcUnavailable(new Error(reason)),false);
 });
