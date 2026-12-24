@@ -368,7 +368,7 @@ export async function cancelConventional(id:string){
 
  // Bounded recent discovery. Candidates are not trusted until import verifies the exact burn.
  const burnDiscoveryAbi=parseAbi(['event DepositForBurn(address indexed burnToken,uint256 amount,address indexed depositor,bytes32 mintRecipient,uint32 destinationDomain,bytes32 destinationTokenMessenger,bytes32 destinationCaller,uint256 maxFee,uint32 indexed minFinalityThreshold,bytes hookData)']);
-export async function discoverConventionalBurns(wallet:Address,lookback=2000){
+export async function discoverConventionalBurns(wallet:Address,lookback=2000,backfill=false){
  if(!Number.isSafeInteger(lookback)||lookback<1||lookback>20000)throw Error('Invalid historical scan range');
  const results=await Promise.allSettled([0,6].map(async source=>{
  const n=documentedUsdcNetwork(source);
@@ -380,10 +380,12 @@ export async function discoverConventionalBurns(wallet:Address,lookback=2000){
  try{const stored=JSON.parse(localStorage.getItem(cacheKey)??'null');const bounds=stored?.lastScan;if(Array.isArray(stored?.hashes)&&stored.hashes.every(isHash)&&/^\d+$/.test(bounds?.from)&&/^\d+$/.test(bounds?.to)){const from=BigInt(bounds.from),to=BigInt(bounds.to);if(from<=to&&to<=end&&from<=requestedStart&&to>=requestedStart)checkpoint={from,to};}}catch{/* Full requested scan on invalid cache. */}
  const overlap=128n;
  const resume=checkpoint&&checkpoint.to>overlap?checkpoint.to-overlap:0n;
- const start=resume>requestedStart?resume:requestedStart;
+ let start=resume>requestedStart?resume:requestedStart;
+ let scanEnd=end;
+ if(backfill){if(!checkpoint)throw Error('Complete a recent scan before historical backfill');if(checkpoint.from===0n)return (JSON.parse(localStorage.getItem(cacheKey)??'null').hashes as Hex[]).map(hash=>({source,hash}));scanEnd=checkpoint.from-1n;start=scanEnd>=1999n?scanEnd-1999n:0n;}
  const observations=await independentRead(source,'recent wallet burns',async c=>{
  const logs=[];
- for(let from=start;from<=end;from+=2000n){const to=from+1999n<end?from+1999n:end;logs.push(...await c.getLogs({address:n.tokenMessenger,event:burnDiscoveryAbi[0],args:{burnToken:n.token,depositor:getAddress(wallet)},fromBlock:from,toBlock:to,strict:true}));}
+ for(let from=start;from<=scanEnd;from+=2000n){const to=from+1999n<scanEnd?from+1999n:scanEnd;logs.push(...await c.getLogs({address:n.tokenMessenger,event:burnDiscoveryAbi[0],args:{burnToken:n.token,depositor:getAddress(wallet)},fromBlock:from,toBlock:to,strict:true}));}
  return [...new Set(logs.map(l=>l.transactionHash).filter(isHash))].sort();
  });
  const fresh=requireAgreement(observations);
@@ -391,7 +393,7 @@ export async function discoverConventionalBurns(wallet:Address,lookback=2000){
  let previous:Hex[]=[];
  try{const stored=JSON.parse(localStorage.getItem(cacheKey)??'null');if(Array.isArray(stored?.hashes))previous=stored.hashes.filter(isHash).slice(0,10000);}catch{/* Unavailable cache does not prevent discovery. */}
  const hashes=[...new Set([...fresh,...previous])].slice(0,10000);
- try{localStorage.setItem(cacheKey,JSON.stringify({hashes,lastScan:{from:String(checkpoint?.from??start),to:String(end)},updatedAt:Date.now()}));}catch{/* Storage failure does not authorize execution. */}
+ try{localStorage.setItem(cacheKey,JSON.stringify({hashes,lastScan:{from:String(backfill?start:checkpoint?.from??start),to:String(backfill?checkpoint!.to:end)},updatedAt:Date.now()}));}catch{/* Storage failure does not authorize execution. */}
  return hashes.map(hash=>({source,hash}));
  }));
  return {candidates:results.flatMap(r=>r.status==='fulfilled'?r.value:[]),incomplete:results.some(r=>r.status==='rejected')};
