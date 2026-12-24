@@ -24,7 +24,12 @@ async function main(){
  return {slot,address,hash:keccak256(code)};
  }));
  if((await c.getBlock({blockNumber})).hash!==block.hash)throw Error('Canonical block changed');
- return {blockHash:block.hash,proxyHash:keccak256(proxyCode),implementations};
+ const library=domain===6?getAddress('0x2d943e25e1859ed786afe4afb2b42e14efac691e'):null;
+ const libraryCode=library?await c.getBytecode({address:library,blockNumber}):null;
+ const libraryHash=libraryCode&&libraryCode!=='0x'?keccak256(libraryCode):null;
+ if(library&&libraryHash!=='0x150ffd179e8052572b1f2a18fa2f51c387038269a39d4284c83064aa1f41de3f')throw Error('SignatureChecker runtime mismatch');
+ if((await c.getBlock({blockNumber})).hash!==block.hash)throw Error('Canonical block changed after library check');
+ return {blockHash:block.hash,proxyHash:keccak256(proxyCode),implementations,library,libraryHash};
  }));
  if(JSON.stringify(observations[0])!==JSON.stringify(observations[1]))throw Error('RPC fingerprint disagreement');
  console.log(JSON.stringify({domain,chainId:n.chainId,token:n.token,blockNumber:blockNumber.toString(),...observations[0],identityAuthenticated:false}));
