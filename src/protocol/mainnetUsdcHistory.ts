@@ -7,7 +7,7 @@ import {inspectMainnetTransfer} from './mainnetRecovery';
 const hash=(x:unknown):x is Hex=>typeof x==='string'&&/^0x[0-9a-fA-F]{64}$/.test(x);
 function network(domain:unknown){const n=documentedUsdcNetwork(domain);return {...n,client:createPublicClient({transport:fallback(n.urls.map(url=>http(url,{timeout:10000,retryCount:0})),{retryCount:0})}),transmitter:n.messageTransmitter};}
 const received=parseAbiItem('event MessageReceived(address indexed caller,uint32 sourceDomain,bytes32 indexed nonce,bytes32 sender,uint32 indexed finalityThresholdExecuted,bytes messageBody)');
-export async function inspectRecordedMainnetUsdc(id:string){
+export async function inspectRecordedMainnetUsdc(id:string,authorization?:Parameters<typeof inspectMainnetTransfer>[2]){
  const storage=window.localStorage;
  const record=new TransferJournal(storage,'mainnet').list().find(r=>r.id===id);
  if(!record||!hash(record.sourceTx)||record.destinationTx!==undefined&&!hash(record.destinationTx))throw Error('Valid recorded EVM transaction required');
@@ -26,7 +26,7 @@ export async function inspectRecordedMainnetUsdc(id:string){
  if(typeof item.message!=='string'||!/^0x[0-9a-fA-F]{752}$/.test(item.message)||typeof item.attestation!=='string'||!/^0x(?:[0-9a-fA-F]{2})+$/.test(item.attestation))throw Error('Malformed or unsupported direct USDC message');
  const input:Parameters<typeof inspectMainnetTransfer>[1]={source:source.client,destination:destination.client,sourceChainId:source.chainId,destinationChainId:destination.chainId,sourceTransmitter:source.transmitter,destinationTransmitter:destination.transmitter,sourceHash:record.sourceTx,destinationHash:record.destinationTx,destinationToken:destination.token,message:item.message as Hex,attestation:item.attestation as Hex,expected:{sourceDomain:source.domain,destinationDomain:destination.domain,burnToken:source.token,amount:validateStablecoinAmount(intent.review.amount),recipient:getAddress(intent.review.recipient)}};
  const outstanding=(e:Awaited<ReturnType<typeof inspectMainnetTransfer>>)=>'missingSettlementEvidence' in e&&Array.isArray(e.missingSettlementEvidence)?e.missingSettlementEvidence.join(', '):'Settlement evidence unavailable — authentication required';
- let evidence=await inspectMainnetTransfer(id,input);
+ let evidence=await inspectMainnetTransfer(id,input,authorization);
  if(evidence.status==='destination-evidence-required'&&!record.destinationTx){
   const block=await source.client.getBlock({blockNumber:evidence.source.blockNumber});
   const finalized=await destination.client.getBlock({blockTag:'finalized'});
@@ -37,7 +37,7 @@ export async function inspectRecordedMainnetUsdc(id:string){
    logs:(fromBlock,toBlock)=>destination.client.getLogs({address:destination.transmitter,event:received,args:{nonce},fromBlock,toBlock,strict:true})
   },'mainnet');
   if(!scanned.hash)return 'Nonce consumed — searching bounded receipt ranges (next block '+scanned.nextBlock+')';
-  evidence=await inspectMainnetTransfer(id,{...input,destinationHash:scanned.hash});
+  evidence=await inspectMainnetTransfer(id,{...input,destinationHash:scanned.hash},authorization);
   return 'Discovered destination candidate '+scanned.hash+' — '+evidence.status+'; not recorded or settled. Outstanding verification: '+outstanding(evidence);
  }
  if(evidence.status==='candidate-settlement-evidence')return 'Candidate finalized delivery — outstanding verification: '+outstanding(evidence);
