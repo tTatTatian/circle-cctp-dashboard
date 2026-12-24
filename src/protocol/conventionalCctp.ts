@@ -71,8 +71,8 @@ async function inspectEndpoint(c:PublicClient,domain:number,remoteDomain:number,
  return {balance,gas,limit,onchainFee,fingerprints:{codes:[tokenCode!,messengerCode!,transmitterCode!,minterCode!].map(code=>keccak256(code)),implementations}};
 
 }
-export function conventionalRecords():ConventionalRecord[]{
- const raw=localStorage.getItem(key);if(!raw)return [];
+export function conventionalRecords(storage:Pick<Storage,'getItem'>=localStorage):ConventionalRecord[]{
+ const raw=storage.getItem(key);if(!raw)return [];
  const data=JSON.parse(raw);if(!Array.isArray(data))throw Error('Invalid conventional history');
  for(const r of data){
   assertReview(r);
