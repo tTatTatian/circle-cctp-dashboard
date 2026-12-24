@@ -1,3 +1,4 @@
+import {verifyNativeUsdcIdentity} from './usdcTokenIdentity';
 import {missingUsdcSettlementEvidence} from './mainnetUsdcSettlementPolicy';
 import {inspectHistoricalAttestation} from './cctpxHistoricalAttestation';
 import {verifyCctpxDestinationTransmitter} from './cctpxContractIdentity';
@@ -46,6 +47,11 @@ export async function inspectMainnetTransfer(id:string,input:Input){
  if(identities[0].blockHash!==identities[1].blockHash)throw Error('Destination contract identity block disagreement');
  const historical=input.destinationHash&&evidence.status==='candidate-settlement-evidence'?await Promise.all(destinations.map(client=>inspectHistoricalAttestation(client,{hash:input.destinationHash!,chainId:dst.chainId,domain:dst.domain,message:input.message,attestation:input.attestation}))):null;
  if(historical&&(historical[0].blockHash!==historical[1].blockHash||historical[0].nonce!==historical[1].nonce||historical[0].threshold!==historical[1].threshold||JSON.stringify(historical[0].signers)!==JSON.stringify(historical[1].signers)))throw Error('Historical attestation evidence disagreement');
+ const tokenIdentities=evidence.source.finalityVerified&&evidence.binding?.finalityVerified?await Promise.all([
+ ...sources.map(client=>verifyNativeUsdcIdentity(client,src.domain,evidence.source.blockNumber)),
+ ...destinations.map(client=>verifyNativeUsdcIdentity(client,dst.domain,identityBlock))
+ ]):null;
+ if(tokenIdentities&&(tokenIdentities[0].blockHash!==sourceIdentities?.[0].blockHash||tokenIdentities[1].blockHash!==sourceIdentities?.[1].blockHash||tokenIdentities[2].blockHash!==identities[0].blockHash||tokenIdentities[3].blockHash!==identities[1].blockHash))throw Error('Token and transmitter identity block disagreement');
  const missingSettlementEvidence=missingUsdcSettlementEvidence({
  sourceFinalized:evidence.source.finalityVerified,
  destinationFinalized:evidence.status==='candidate-settlement-evidence',
@@ -56,7 +62,7 @@ export async function inspectMainnetTransfer(id:string,input:Input){
  historicalAttestationVerified:historical?.every(x=>x.attestationVerified)===true,
  // Trace agreement alone is not independent execution proof.
  transactionPrestateVerified:false,
- tokenIdentityVerified:false,intentAuthenticated:false,exactDeliveryVerified:false
+ tokenIdentityVerified:tokenIdentities?.every(x=>x.identityVerified)===true,intentAuthenticated:false,exactDeliveryVerified:false
  });
  const current=journal.list().find(r=>r.id===id);
  if(window.localStorage.getItem('circle-mainnet-intent:'+id)!==raw||JSON.stringify(current)!==JSON.stringify(record))throw Error('Recovery intent or journal changed during inspection');
