@@ -10,7 +10,7 @@ const err=(e:unknown)=>e instanceof Error?e.message.split('\n')[0]:String(e);
 const detail=(e:unknown)=>{const d=(e as {details?:unknown})?.details;return (typeof d==='string'?d:'').slice(0,300);};
 // Public transaction hashes observed by stage 5.366 discovery; never a settlement assertion.
 const pinnedEthereumBurns={SLOW:'0x2b14beba4aeac97ed5903b350322bdd37fdb3e67af5b1d963b8f3f8ca48b99ac',FAST:'0x6295d0cac0238d4ef4d80384c70473a14881a17a32f381123ee335224057dd6f'} as const;
-const pinnedBaseStandardBurn='0x89634c4d2da7a33588e541410cc9bcbd429883affdfe1543d678a235e9c2a744' as const;
+const pinnedBaseStandardBurn='0x824c928d09eabbab00bafd70e4d55d50674ab3c287f17c6a24b6482ae75d1595' as const;
 function peers(domain:number){
  const n=documentedUsdcNetwork(domain);
  return n.urls.slice(0,3).map(url=>createPublicClient({transport:http(url,{timeout:60000,retryCount:0,fetchFn:pacedFetch(url)})}));
@@ -52,9 +52,10 @@ async function fixture(source:number,destination:number,speed:'SLOW'|'FAST'){
  let attempts=0,last='No matching direct finalized burn';
  const directFailures:Array<{sourceHash:Hex;destinationHash?:Hex;stage:string;reason:string;sourceVerified?:boolean;sourceUnavailable?:string[]}>=[];
  const rejectedCalldata:Record<string,number>=Object.create(null);
+ const wrappedCandidates:Array<{hash:Hex;to:string|null;selector:string;reason:string}>=[];
  // Bounded contiguous half-hour samples for the reverse route; retain older probes.
  const windowHours=source===6?[...Array.from({length:24},(_,i)=>1+i/2),16,24,36,48]:[1,1.5,2,4,8,24];
- const blocked=(reason:string)=>({source,destination,speed,blocked:reason,counts,windowHours,directFailures,rejectedCalldata,executionAuthorized:false as const});
+ const blocked=(reason:string)=>({source,destination,speed,blocked:reason,counts,windowHours,directFailures,rejectedCalldata,wrappedCandidates,executionAuthorized:false as const});
  const counts={windows:0,events:0,routeEvents:0,wrappedOrDifferentCalldata:0,directCandidates:0};
  const seen=new Set<Hex>();
  for(let window=source===0&&destination===6||source===6&&destination===0&&speed==='SLOW'?-1:0;window<windowHours.length;window++){
@@ -75,7 +76,7 @@ async function fixture(source:number,destination:number,speed:'SLOW'|'FAST'){
    let destinationHash:Hex|undefined,stage='source transaction',sourceVerified=false,sourceUnavailable:string[]=[];
    try{
     const tx=await ss[0].getTransaction({hash:sourceHash});
-    try{directUsdcFixtureIntent(tx,source,destination,speed);}catch(e){counts.wrappedOrDifferentCalldata++;const reason=err(e);rejectedCalldata[reason]=(rejectedCalldata[reason]??0)+1;continue;}
+    try{directUsdcFixtureIntent(tx,source,destination,speed);}catch(e){counts.wrappedOrDifferentCalldata++;const reason=err(e);rejectedCalldata[reason]=(rejectedCalldata[reason]??0)+1;if(wrappedCandidates.length<96)wrappedCandidates.push({hash:sourceHash,to:tx.to,selector:tx.input.slice(0,10),reason});continue;}
     counts.directCandidates++;
     stage='Circle attestation';
     const att=await attest(source,sourceHash);
@@ -104,7 +105,7 @@ async function fixture(source:number,destination:number,speed:'SLOW'|'FAST'){
     // The historical trace blocker is deliberately reported separately; a
     // normal finalized receipt and signature check do not prove exact prestate.
     const historical=await Promise.all(ds.map(async peer=>{try{const p=await inspectHistoricalAttestation(peer,{hash:destinationHash!,chainId:dst.chainId,domain:destination,...att});return {trace:p.traceEvidence.status,configuration:p.configurationPrestate.status,nonceStorage:p.nonceStorage.status};}catch(e){return {unavailable:err(e)};}}));
-    return {source,destination,speed,sourceHash,destinationHash,sourceEvidence,destinationEvidence,sourceUnavailable,destinationUnavailable:destinationObservation.unavailable,historical,counts,windowHours,directFailures,rejectedCalldata,executionAuthorized:false};
+    return {source,destination,speed,sourceHash,destinationHash,sourceEvidence,destinationEvidence,sourceUnavailable,destinationUnavailable:destinationObservation.unavailable,historical,counts,windowHours,directFailures,rejectedCalldata,wrappedCandidates,executionAuthorized:false};
    }catch(e){last=err(e);directFailures.push({sourceHash,destinationHash,stage,reason:last,sourceVerified,sourceUnavailable});}
   }
  }
