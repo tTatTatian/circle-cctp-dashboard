@@ -19,6 +19,28 @@ export function EurcRecovery(){
  const [status,setStatus]=useState('');
  const [hints,setHints]=useState<{domain:number;hash:Hex}[]>([]);
  const [searching,setSearching]=useState(false);
+ useEffect(()=>{
+ let disposed=false;
+ const restore=async()=>{
+ try{
+ const provider=(window as Window & {ethereum?:EIP1193Provider}).ethereum;
+ if(!provider)return;
+ const wallet=(await currentWallet(provider)).toLowerCase();
+ const prefix='circle-eurc-verified-source-v1:'+wallet+':';
+ const recovered:{domain:number;hash:Hex}[]=[];
+ for(let i=0;i<localStorage.length;i++){
+ const key=localStorage.key(i);if(!key?.startsWith(prefix))continue;
+ const [domainText,hash]=key.slice(prefix.length).split(':');
+ const domain=Number(domainText);
+ if([0,6].includes(domain)&&/^0x[0-9a-f]{64}$/.test(hash))recovered.push({domain,hash:hash as Hex});
+ }
+ if(!disposed&&(await currentWallet(provider)).toLowerCase()===wallet)setHints(old=>[...new Map([...old,...recovered].map(h=>[h.domain+':'+h.hash.toLowerCase(),h])).values()]);
+ }catch{/* no connected wallet or unavailable storage */}
+ };
+ void restore();window.addEventListener('focus',restore);window.addEventListener('circle-history-refresh',restore);
+ return()=>{disposed=true;window.removeEventListener('focus',restore);window.removeEventListener('circle-history-refresh',restore);};
+ },[]);
+
  const [searchStatus,setSearchStatus]=useState('');
  const [destinationHash,setDestinationHash]=useState('');
  const [sourceHash,setSourceHash]=useState('');
@@ -150,7 +172,7 @@ export function EurcRecovery(){
  }catch(e){setSearchStatus(e instanceof Error?e.message:'Source verification unavailable');}finally{setSearching(false);}
  }
  async function discover(){
- if(searching)return;setSearching(true);setHints([]);
+ if(searching)return;setSearching(true);
  try{
  const provider=(window as Window & {ethereum?:EIP1193Provider}).ethereum;
  if(!provider)throw Error('Open in wallet browser');
@@ -167,7 +189,7 @@ export function EurcRecovery(){
  return hashes.map(hash=>({domain:d.domainId,hash}));
  }));
  if(await currentWallet(provider)!==wallet)throw Error('Wallet changed');
- setHints(results.flatMap(r=>r.status==='fulfilled'?r.value:[]));
+ setHints(old=>[...new Map([...old,...results.flatMap(r=>r.status==='fulfilled'?r.value:[])].map(h=>[h.domain+':'+h.hash.toLowerCase(),h])).values()]);
  setSearchStatus(results.some(r=>r.status==='rejected')?'Partial scan — some RPC observations unavailable.':'Scan complete for recent blocks. Outgoing token transfers are unverified bridge candidates, not proof of a burn.');
  }catch(e){setSearchStatus(e instanceof Error?e.message:'Discovery unavailable');}finally{setSearching(false);}
  }
