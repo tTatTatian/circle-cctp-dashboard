@@ -18,7 +18,7 @@ export function TestnetTransfer(){
  useEffect(()=>{const provider=(window as Window & {ethereum?:EIP1193Provider}).ethereum;if(!provider)return;let alive=true;async function sync(){try{const accounts=await provider!.request({method:'eth_accounts'});if(alive)setConnected(old=>{const next=accounts[0]??'';return old.toLowerCase()===next.toLowerCase()?old:next;});}catch{if(alive)setConnected('');}}void sync();const timer=window.setInterval(sync,2000);window.addEventListener('focus',sync);return()=>{alive=false;window.clearInterval(timer);window.removeEventListener('focus',sync);};},[]);
  useEffect(()=>{setReview(null);},[connected]);
  async function connect(){
- setBusy(true);setError('');setReview(null);try{const provider=(window as Window & {ethereum?:EIP1193Provider}).ethereum;if(!provider)throw new Error('Open this dashboard in your wallet browser');const {address}=await connectBrowserWallet(provider);setConnected(address);setStatus('Wallet connected');}catch(e){setConnected('');setError(e instanceof Error?e.message:'Connection failed');}finally{setBusy(false);}
+ setBusy(true);setError('');setReview(null);try{const provider=(window as Window & {ethereum?:EIP1193Provider}).ethereum;if(!provider)throw new Error('Open this dashboard in your wallet browser');const {address}=await connectBrowserWallet(quoteOnlyProvider(provider));setConnected(address);setStatus('Wallet connected');}catch(e){setConnected('');setError(e instanceof Error?e.message:'Connection failed');}finally{setBusy(false);}
  }
  async function prepare(){
  setBusy(true);setReview(null);setError('');

@@ -25,3 +25,10 @@ test('only explicit raw EIP-1193 rejection unlocks a new mint; ambiguous failure
  else assert.throws(()=>reserveTestnetMintAttempt(s,'id','0x'+'1'.repeat(64)));
  }
 });
+
+test('concurrent mint calls cannot both pass the asynchronous chain check',async()=>{
+ let resolveChain!:(value:unknown)=>void;let sends=0;const hashes:string[]=[];
+ const raw={request:async({method}:{method:string})=>{if(method==='eth_chainId')return new Promise(resolve=>{resolveChain=resolve;});sends++;return '0x'+'b'.repeat(64);}} as unknown as EIP1193Provider;
+ const send=onlyReviewedMint(raw,{account,target,data},()=>assert.fail('unexpected rejection'),hash=>hashes.push(hash)).request as (args:{method:string;params?:unknown})=>Promise<unknown>;
+ const first=send(tx);await assert.rejects(send(tx),/Repeated/);resolveChain('0xaa36a7');await first;assert.equal(sends,1);assert.deepEqual(hashes,['0x'+'b'.repeat(64)]);
+});
