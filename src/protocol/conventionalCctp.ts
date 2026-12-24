@@ -1,13 +1,13 @@
-import {createPublicClient,http,getAddress,pad,keccak256,parseAbi,encodeFunctionData,decodeFunctionResult,decodeEventLog,formatUnits,toHex,type Address,type Hex,type EIP1193Provider,type PublicClient} from 'viem';
+import {getAddress,pad,keccak256,parseAbi,encodeFunctionData,decodeFunctionResult,decodeEventLog,formatUnits,toHex,type Address,type Hex,type EIP1193Provider,type PublicClient} from 'viem';
 import {documentedUsdcNetwork} from './usdcEvmNetworks';
-import {mainnetDirectBurnPlan,minimumFeeUnits,isPublicRpcUnavailable} from './mainnetV2Preflight';
+import {mainnetDirectBurnPlan,minimumFeeUnits} from './mainnetV2Preflight';
 import {bindDirectUsdcCalldata,bindDirectUsdcIntent} from './usdcV2Intent';
 import {inspectCanonicalSourceMessage} from './sourceReceipt';
 import {discoverUsdcProtocolFees} from './usdcFeeDiscovery';
 import {validateStablecoinAmount} from './bridgeKit';
 import {withRecoveryLock} from './recoveryLock';
 import {TransferJournal} from './journal';
-import {pacedFetch} from './cctpxDestinationRpc';
+import {independentRead,transportUnavailable} from './conventionalRpc';
 import {inspectAttesters} from './attesterConfig';
 import {verifyAttesterSignatures} from './attesterVerification';
 import type {ExecutionRoute} from './executionCapabilities';
@@ -31,25 +31,23 @@ function assertReview(r:ConventionalReview){
  if(wallet===zero||!/^\d+$/.test(r.maxFee)||BigInt(r.maxFee)>=amount)throw Error('Invalid transfer intent');
  return {amount,wallet,maxFee:BigInt(r.maxFee)};
 }
-// Separate public RPC hosts; no fallback masquerading as independent confirmation.
-async function peers(domain:number):Promise<PublicClient[]>{
- const n=documentedUsdcNetwork(domain);
- const urls=[...new Map(n.urls.map(url=>[new URL(url).hostname,url])).values()];
- if(urls.length<2)throw Error('Independent RPC verification unavailable');
- const candidates=urls.map(url=>createPublicClient({transport:http(url,{timeout:60000,retryCount:0,fetchFn:pacedFetch(url)})}));
- const online=await Promise.all(candidates.map(async c=>{try{if(await c.getChainId()!==n.chainId)throw Error('Independent RPC chain ID mismatch');return c;}catch(e){if(isPublicRpcUnavailable(e))return null;throw e;}}));
- const clients=online.filter(c=>c!==null).slice(0,2);
- if(clients.length!==2)throw Error('Two independent RPCs must be available');
- return clients;
-}
 const min=(xs:bigint[])=>xs.reduce((a,b)=>a<b?a:b);
 export function requireAgreement<T>(xs:T[]):T{
  if(xs.length!==2||JSON.stringify(xs[0],(_,v)=>typeof v==='bigint'?v.toString():v)!==JSON.stringify(xs[1],(_,v)=>typeof v==='bigint'?v.toString():v))throw Error('Independent RPC observations disagree');
  return xs[0];
 }
-async function inspectEndpoint(c:PublicClient,domain:number,remoteDomain:number,wallet:Address){
+async function inspectEndpoint(c:PublicClient,domain:number,remoteDomain:number,wallet:Address,units?:bigint){
  const n=documentedUsdcNetwork(domain),remote=documentedUsdcNetwork(remoteDomain);
- const [tokenCode,messengerCode,transmitterCode,minterCode,localDomain,remoteMessenger,localToken,minter,transmitter,decimals,tokenPaused,minterPaused,transmitterPaused,balance,gas,limit,version,bodyVersion,localMessenger]=await Promise.all([
+ const slot='0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc';
+ // Start independent contract/code and proxy-slot reads in the same RPC batch wave.
+ const proxyReads=Promise.all([n.tokenMessenger,n.messageTransmitter].map(async address=>{
+  const raw=await c.getStorageAt({address,slot});
+  if(!raw||!/^0x0{24}[0-9a-f]{40}$/i.test(raw)||BigInt(raw)===0n)throw Error('Circle proxy implementation unavailable');
+  const implementation=getAddress('0x'+raw.slice(-40)),code=await c.getBytecode({address:implementation});
+  if(!code||code==='0x')throw Error('Circle implementation code unavailable');
+  return {implementation,codeHash:keccak256(code)};
+ }));
+ const [tokenCode,messengerCode,transmitterCode,minterCode,localDomain,remoteMessenger,localToken,minter,transmitter,decimals,tokenPaused,minterPaused,transmitterPaused,balance,gas,limit,version,bodyVersion,localMessenger,implementations,onchainFee]=await Promise.all([
  c.getBytecode({address:n.token}),c.getBytecode({address:n.tokenMessenger}),c.getBytecode({address:n.messageTransmitter}),c.getBytecode({address:n.tokenMinter}),
  c.readContract({address:n.messageTransmitter,abi:receiveAbi,functionName:'localDomain'}),
  c.readContract({address:n.tokenMessenger,abi:messengerAbi,functionName:'remoteTokenMessengers',args:[remoteDomain]}),
@@ -65,18 +63,12 @@ async function inspectEndpoint(c:PublicClient,domain:number,remoteDomain:number,
  c.readContract({address:n.tokenMinter,abi:minterAbi,functionName:'burnLimitsPerMessage',args:[n.token]}),
  c.readContract({address:n.messageTransmitter,abi:receiveAbi,functionName:'version'}),
  c.readContract({address:n.tokenMessenger,abi:messengerAbi,functionName:'messageBodyVersion'}),
- c.readContract({address:n.tokenMinter,abi:minterAbi,functionName:'localTokenMessenger'})
+ c.readContract({address:n.tokenMinter,abi:minterAbi,functionName:'localTokenMessenger'}),
+ proxyReads,
+ units===undefined?Promise.resolve(null):c.readContract({address:n.tokenMessenger,abi:messengerAbi,functionName:'getMinFeeAmount',args:[units]}).catch(e=>{if(transportUnavailable(e))throw e;return null;})
  ] as const);
  if([tokenCode,messengerCode,transmitterCode,minterCode].some(x=>!x||x==='0x')||localDomain!==domain||version!==1||bodyVersion!==1||!eq(localMessenger,n.tokenMessenger)||!eq(remoteMessenger,pad(remote.tokenMessenger,{size:32}))||!eq(localToken,n.token)||!eq(minter,n.tokenMinter)||!eq(transmitter,n.messageTransmitter)||decimals!==6||tokenPaused||minterPaused||transmitterPaused)throw Error('Circle endpoint identity, domain or pause verification failed');
- const slot='0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc';
- const implementations=await Promise.all([n.tokenMessenger,n.messageTransmitter].map(async address=>{
-  const raw=await c.getStorageAt({address,slot});
-  if(!raw||!/^0x0{24}[0-9a-f]{40}$/i.test(raw)||BigInt(raw)===0n)throw Error('Circle proxy implementation unavailable');
-  const implementation=getAddress('0x'+raw.slice(-40)),code=await c.getBytecode({address:implementation});
-  if(!code||code==='0x')throw Error('Circle implementation code unavailable');
-  return {implementation,codeHash:keccak256(code)};
- }));
- return {balance,gas,limit,fingerprints:{codes:[tokenCode!,messengerCode!,transmitterCode!,minterCode!].map(code=>keccak256(code)),implementations}};
+ return {balance,gas,limit,onchainFee,fingerprints:{codes:[tokenCode!,messengerCode!,transmitterCode!,minterCode!].map(code=>keccak256(code)),implementations}};
 
 }
 export function conventionalRecords():ConventionalRecord[]{
@@ -116,28 +108,51 @@ async function fastAllowance(){
 export async function quoteConventional(source:number,destination:number,speed:Speed,wallet:Address,amount:string):Promise<ConventionalReview>{
  const draft={source,destination,speed,wallet,amount,maxFee:'0',createdAt:Date.now()};
  const {amount:units}=assertReview(draft);
- const src=documentedUsdcNetwork(source);
- const [sourcePeers,destinationPeers,feeInfo]=await Promise.all([peers(source),peers(destination),discoverUsdcProtocolFees(source,destination)]);
- const [sourceReads,destinationReads]=await Promise.all([Promise.all(sourcePeers.map(c=>inspectEndpoint(c,source,destination,wallet))),Promise.all(destinationPeers.map(c=>inspectEndpoint(c,destination,source,wallet)))]);
+ const [sourceReads,destinationReads,feeInfo,allowance]=await Promise.all([
+ independentRead(source,'source route / balance',c=>inspectEndpoint(c,source,destination,wallet,units)),
+ independentRead(destination,'destination route / gas',c=>inspectEndpoint(c,destination,source,wallet)),
+ discoverUsdcProtocolFees(source,destination),
+ speed==='FAST'?fastAllowance():Promise.resolve(null)
+ ]);
  requireAgreement(sourceReads.map(r=>r.fingerprints));requireAgreement(destinationReads.map(r=>r.fingerprints));
  if(units>min(sourceReads.map(x=>x.balance))||units>min(sourceReads.map(x=>x.limit)))throw Error('Amount exceeds wallet balance or Circle per-message burn limit');
  if(sourceReads.some(x=>x.gas===0n)||destinationReads.some(x=>x.gas===0n))throw Error('Native ETH required on both chains for wallet gas');
  const fee=speed==='FAST'?feeInfo.fast:feeInfo.standard;
  if('unavailable' in fee)throw Error(fee.unavailable);
  let maxFee=minimumFeeUnits(units,fee.minimumFeeBps);
- const minimums=await Promise.all(sourcePeers.map(c=>c.readContract({address:src.tokenMessenger,abi:messengerAbi,functionName:'getMinFeeAmount',args:[units]}).catch(()=>null)));
+ const minimums=sourceReads.map(r=>r.onchainFee);
  if(minimums.some(x=>x===null)&&minimums.some(x=>x!==null))throw Error('Independent minimum fee reads disagree');
  for(const value of minimums)if(value!==null&&value>maxFee)maxFee=value;
- if(speed==='FAST'&&units>await fastAllowance())throw Error('Circle Fast allowance insufficient; choose Standard or wait');
+ if(allowance!==null&&units>allowance)throw Error('Circle Fast allowance insufficient; choose Standard or wait');
  if(maxFee>=units)throw Error('Fee exceeds amount');
  return {...draft,maxFee:maxFee.toString(),createdAt:Date.now()};
 }
+// Same full route checks as review, but with no wallet and no funding movement.
+export async function probeConventionalRoute(source:number,destination:number){
+ if(!conventionalUsdcRoute({asset:'USDC',protocol:'CCTP_V2',source,destination,speed:'SLOW'}))throw Error('Unsupported route');
+ const start=Date.now();
+ const [src,dst,fees]=await Promise.all([
+ independentRead(source,'source route',c=>inspectEndpoint(c,source,destination,zero)),
+ independentRead(destination,'destination route',c=>inspectEndpoint(c,destination,source,zero)),
+ discoverUsdcProtocolFees(source,destination)
+ ]);
+ requireAgreement(src.map(r=>r.fingerprints));requireAgreement(dst.map(r=>r.fingerprints));
+ if('unavailable' in fees.standard||'unavailable' in fees.fast)throw Error('Circle fee quote unavailable');
+ return {status:'Two independent RPCs verified on each chain; no transaction authorized',source,destination,elapsedMs:Date.now()-start,standard:fees.standard,fast:fees.fast};
+}
 export async function maxConventional(source:number,destination:number,speed:Speed,wallet:Address){
  if(!conventionalUsdcRoute({asset:'USDC',protocol:'CCTP_V2',source,destination,speed}))throw Error('Unsupported route');
- const reads=await Promise.all((await peers(source)).map(c=>inspectEndpoint(c,source,destination,wallet)));
- requireAgreement(reads.map(r=>r.fingerprints));
+ // Max is display-only. Full identity checks still run at every review/signing.
+ const n=documentedUsdcNetwork(source);
+ const [reads,allowance]=await Promise.all([
+ independentRead(source,'available balance',async c=>{
+  const [balance,limit,domain]=await Promise.all([c.readContract({address:n.token,abi,functionName:'balanceOf',args:[wallet]}),c.readContract({address:n.tokenMinter,abi:minterAbi,functionName:'burnLimitsPerMessage',args:[n.token]}),c.readContract({address:n.messageTransmitter,abi:receiveAbi,functionName:'localDomain'})]);
+  if(domain!==source)throw Error('Source domain mismatch');return {balance,limit};
+ }),
+ speed==='FAST'?fastAllowance():Promise.resolve(null)
+ ]);
  let max=min(reads.flatMap(r=>[r.balance,r.limit]));
- if(speed==='FAST'){const allowance=await fastAllowance();if(allowance<max)max=allowance;}
+ if(allowance!==null&&allowance<max)max=allowance;
  return formatUnits(max,6);
 }
 export function validateConventionalCalldata(r:ConventionalReview,kind:'approval'|'burn'|'mint',domain:number,to:Address,data:Hex,mint?:{message:Hex;attestation:Hex}){
@@ -153,16 +168,16 @@ export function validateConventionalCalldata(r:ConventionalReview,kind:'approval
 }
 async function send(provider:EIP1193Provider,r:ConventionalRecord,kind:'approval'|'burn'|'mint',domain:number,to:Address,data:Hex,mint?:{message:Hex;attestation:Hex}){
  validateConventionalCalldata(r,kind,domain,to,data,mint);
- const clients=await peers(domain),{wallet}=assertReview(r);
+ const {wallet}=assertReview(r);
  await walletOn(provider,wallet,domain);
  const req={account:wallet,to,data,value:0n} as const;
- const observations=await Promise.all(clients.map(async c=>{
+ const observations=await independentRead(domain,'transaction simulation / nonce',async c=>{
   const [gas,fees,balance,sim,nonce,latest]=await Promise.all([c.estimateGas(req),c.estimateFeesPerGas(),c.getBalance({address:wallet}),c.call(req),c.getTransactionCount({address:wallet,blockTag:'pending'}),c.getTransactionCount({address:wallet,blockTag:'latest'})]);
   if(gas<=0n||fees.maxFeePerGas===undefined||fees.maxFeePerGas<=0n||balance<gas*fees.maxFeePerGas)throw Error('Insufficient estimated transaction gas');
   if(kind==='approval'&&(!sim.data||decodeFunctionResult({abi,functionName:'approve',data:sim.data})!==true)||kind==='mint'&&(!sim.data||decodeFunctionResult({abi:receiveAbi,functionName:'receiveMessage',data:sim.data})!==true))throw Error('Contract simulation rejected');
   if(nonce<latest||!Number.isSafeInteger(nonce))throw Error('Invalid account nonce');
   return {nonce,latest};
- }));
+ });
  const {nonce}=requireAgreement(observations);
  await walletOn(provider,wallet,domain);
  validateConventionalCalldata(r,kind,domain,to,data,mint);
@@ -182,19 +197,18 @@ async function sourceStep(provider:EIP1193Provider,r:ConventionalRecord){
  if(r.pending||r.sourceHash)throw Error('Existing request must be reconciled; never repeat a burn');
  const fresh=await quoteConventional(r.source,r.destination,r.speed,wallet,r.amount);
  if(BigInt(fresh.maxFee)>maxFee)throw Error('Circle fee increased above reviewed cap');
- const clients=await peers(r.source);
  if(r.approvalHash){
-  const evidence=await Promise.all(clients.map(async c=>{
+  const evidence=await independentRead(r.source,'approval receipt',async c=>{
    const receipt=await c.getTransactionReceipt({hash:r.approvalHash!});
    const tx=await c.getTransaction({hash:r.approvalHash!});
    if(!tx.to||!eq(tx.from,wallet)||tx.value!==0n||tx.blockHash!==receipt.blockHash||(await c.getBlock({blockNumber:receipt.blockNumber})).hash!==receipt.blockHash)throw Error('Approval receipt identity mismatch');
    validateConventionalCalldata(r,'approval',r.source,tx.to,tx.input);
    return {status:receipt.status,blockHash:receipt.blockHash};
-  }));
+  });
   const receipt=requireAgreement(evidence);
   if(receipt.status!=='success')throw Error('Approval failed: cancel unburned transfer and review again');
  }
- const allowance=requireAgreement(await Promise.all(clients.map(c=>c.readContract({address:src.token,abi,functionName:'allowance',args:[wallet,src.tokenMessenger]}))));
+ const allowance=requireAgreement(await independentRead(r.source,'exact token allowance',c=>c.readContract({address:src.token,abi,functionName:'allowance',args:[wallet,src.tokenMessenger]})));
  if(allowance!==amount){
   if(r.approvalHash)throw Error('Exact approval not effective or changed');
   return send(provider,r,'approval',r.source,src.token,encodeFunctionData({abi,functionName:'approve',args:[src.tokenMessenger,amount]}));
@@ -215,9 +229,9 @@ export async function beginConventional(provider:EIP1193Provider,review:Conventi
 async function sourceBound(r:ConventionalRecord,message:Hex){
  if(!r.sourceHash)throw Error('Missing source transaction hash');
  const {amount,wallet,maxFee}=assertReview(r);
- const src=documentedUsdcNetwork(r.source),clients=await peers(r.source);
+ const src=documentedUsdcNetwork(r.source);
  const {expected}=mainnetDirectBurnPlan(r.source,r.destination,wallet,amount,r.speed,maxFee);
- const verified=await Promise.all(clients.map(async c=>{
+ const verified=await independentRead(r.source,'source burn receipt / message',async c=>{
   const original=await c.getTransaction({hash:r.sourceHash!});
   if(original.value!==0n||!eq(original.hash,r.sourceHash!))throw Error('Source transaction mismatch');
   const proof=bindDirectUsdcIntent(original,message,expected);
@@ -227,7 +241,7 @@ async function sourceBound(r:ConventionalRecord,message:Hex){
   const receipt=await c.getTransactionReceipt({hash:r.sourceHash!});
   if(receipt.blockHash!==original.blockHash)throw Error('Source receipt and transaction differ');
   return {proof,blockHash:receipt.blockHash,logIndex:canonical.logIndex};
- }));
+ });
  const {proof}=requireAgreement(verified);
  return {proof,amount,wallet};
 }
@@ -248,12 +262,12 @@ async function attested(r:ConventionalRecord){
  const {proof,amount,wallet}=await sourceBound(r,message);
  const dst=documentedUsdcNetwork(r.destination);
  // Verify Circle signatures against on-chain enabled attesters on both independent destination RPCs.
- const configs=await Promise.all((await peers(r.destination)).map(async c=>{
+ const configs=await independentRead(r.destination,'Circle attesters / contract identity',async c=>{
   const endpoint=await inspectEndpoint(c,r.destination,r.source,wallet);
   const config=await inspectAttesters(c,dst.messageTransmitter,dst.chainId);
   const signers=await verifyAttesterSignatures(message,attestation,config.enabled,config.threshold);
   return {fingerprints:endpoint.fingerprints,threshold:config.threshold,enabled:[...config.enabled].sort(),signers};
- }));
+ });
  requireAgreement(configs);
  return {message,attestation,proof,amount,wallet};
 }
@@ -261,19 +275,19 @@ export async function continueConventional(provider:EIP1193Provider,id:string){
  return withRecoveryLock(async()=>{
  const r=active().find(x=>x.id===id);if(!r||r.pending)throw Error('No safe resumable transfer; inspect wallet for any unknown submission');
  if(!r.sourceHash)return sourceStep(provider,r);
- const sourceState=requireAgreement(await Promise.all((await peers(r.source)).map(async c=>{
+ const sourceState=requireAgreement(await independentRead(r.source,'source receipt',async c=>{
   const [receipt,tx]=await Promise.all([c.getTransactionReceipt({hash:r.sourceHash!}),c.getTransaction({hash:r.sourceHash!})]);
   if(!tx.to||!eq(tx.from,r.wallet)||tx.value!==0n||tx.blockHash!==receipt.blockHash||(await c.getBlock({blockNumber:receipt.blockNumber})).hash!==receipt.blockHash)throw Error('Source receipt identity mismatch');
   validateConventionalCalldata(r,'burn',r.source,tx.to,tx.input);
   if(receipt.status==='reverted'&&(await c.getBlock({blockTag:'finalized'})).number<receipt.blockNumber)throw Error('Waiting for source revert finality');
   return {status:receipt.status,hash:receipt.blockHash};
- })));
+ }));
  if(sourceState.status==='reverted'){r.phase='cancelled';save(r);return 'Burn reverted and independently finalized; no USDC was burned.';}
- const dst=documentedUsdcNetwork(r.destination),clients=await peers(r.destination);
+ const dst=documentedUsdcNetwork(r.destination);
  const {message,attestation,proof,amount,wallet}=r.mintHash?await recordedMint(r):await attested(r);
- const used=requireAgreement(await Promise.all(clients.map(c=>c.readContract({address:dst.messageTransmitter,abi:receiveAbi,functionName:'usedNonces',args:[proof.nonce as Hex]}))));
+ const used=requireAgreement(await independentRead(r.destination,'message nonce',c=>c.readContract({address:dst.messageTransmitter,abi:receiveAbi,functionName:'usedNonces',args:[proof.nonce as Hex]})));
  if(r.mintHash){
-  const evidence=await Promise.all(clients.map(async c=>{
+  const evidence=await independentRead(r.destination,'mint receipt',async c=>{
    const [receipt,tx]=await Promise.all([c.getTransactionReceipt({hash:r.mintHash!}),c.getTransaction({hash:r.mintHash!})]);
    if((await c.getBlock({blockNumber:receipt.blockNumber})).hash!==receipt.blockHash||tx.blockHash!==receipt.blockHash||receipt.transactionHash!==tx.hash)throw Error('Destination receipt is not canonical');
    if(!tx.to||!eq(tx.to,dst.messageTransmitter)||!eq(tx.from,wallet)||tx.value!==0n)throw Error('Destination transaction identity mismatch');
@@ -287,7 +301,7 @@ export async function continueConventional(provider:EIP1193Provider,id:string){
    const transfers=receipt.logs.filter(l=>eq(l.address,dst.token)).flatMap(l=>{try{const event=decodeEventLog({abi,data:l.data,topics:l.topics});return event.eventName==='Transfer'&&eq(event.args.from,zero)&&eq(event.args.to,wallet)?[event.args.value]:[];}catch{return [];}});
    if(transfers.length!==1||transfers[0]!==amount-proof.feeExecuted)throw Error('Exact USDC mint receipt not verified');
    return {status:'success',blockHash:receipt.blockHash,received:transfers[0].toString()};
-  }));
+  });
   const receipt=requireAgreement(evidence);
   if(receipt.status==='reverted'){delete r.mintHash;delete r.mintMessage;delete r.mintAttestation;save(r);return 'Mint reverted; review and retry the same burn.';}
   r.phase='settled';save(r);return 'USDC minted; both RPCs confirmed destination receipt and nonce.';
@@ -304,12 +318,12 @@ export async function recoverConventionalHash(id:string,hash:Hex){
  if(!r||!r.pending||!Number.isSafeInteger(r.pendingNonce)||!isHash(hash))throw Error('No unresolved wallet request or invalid transaction hash');
  const kind=r.pending,domain=kind==='mint'?r.destination:r.source;
  const mint=kind==='mint'?await recordedMint(r):undefined;
- const observations=await Promise.all((await peers(domain)).map(async c=>{
+ const observations=await independentRead(domain,'reserved transaction recovery',async c=>{
   const tx=await c.getTransaction({hash});
   if(!tx.to||!eq(tx.from,r.wallet)||tx.nonce!==r.pendingNonce||tx.value!==0n||!eq(tx.hash,hash))throw Error('Transaction differs from reserved wallet request');
   validateConventionalCalldata(r,kind,domain,tx.to,tx.input,mint);
   return {hash:tx.hash,nonce:tx.nonce,input:tx.input,to:tx.to};
- }));
+ });
  requireAgreement(observations);
  if(kind==='approval')r.approvalHash=hash;
  else if(kind==='burn'){r.sourceHash=hash;r.phase='mint';}

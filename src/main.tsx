@@ -1,4 +1,4 @@
-import {conventionalUsdcRoute} from './protocol/conventionalCctp';
+import {conventionalUsdcRoute,probeConventionalRoute} from './protocol/conventionalCctp';
 import {ConventionalTransfer} from './ConventionalTransfer';
 import {inspectMainnetV2Route} from './protocol/mainnetV2Preflight';
 import {rolloutStage} from './protocol/executionCapabilities';
@@ -47,7 +47,7 @@ function App() {
  const [mainnetAmount,setMainnetAmount]=useState('1');
  const [preflight,setPreflight]=useState('');
  const [preflightBusy,setPreflightBusy]=useState(false);
- async function inspectMainnet(){setPreflightBusy(true);setPreflight('Checking both chains with independent public RPCs…');try{const provider=(window as Window & {ethereum?:EIP1193Provider}).ethereum;const accounts=provider?await quoteOnlyProvider(provider).request({method:'eth_accounts'}):[];const report=await inspectMainnetV2Route(source,destination,validateStablecoinAmount(mainnetAmount),accounts[0]);setPreflight(JSON.stringify(report,(_,v)=>typeof v==='bigint'?v.toString():v,2));}catch(e){setPreflight('Read-only preflight blocked: '+(e instanceof Error?e.message.split('\n')[0]:String(e)));}finally{setPreflightBusy(false);}}
+ async function inspectMainnet(){setPreflightBusy(true);setPreflight('Checking both chains with independent public RPCs…');try{const provider=(window as Window & {ethereum?:EIP1193Provider}).ethereum;const accounts=provider?await quoteOnlyProvider(provider).request({method:'eth_accounts'}):[];const report=conventional?await probeConventionalRoute(source,destination):await inspectMainnetV2Route(source,destination,validateStablecoinAmount(mainnetAmount),accounts[0]);setPreflight(JSON.stringify(report,(_,v)=>typeof v==='bigint'?v.toString():v,2));}catch(e){setPreflight('Read-only preflight blocked: '+(e instanceof Error?e.message.split('\n')[0]:String(e)));}finally{setPreflightBusy(false);}}
  const [asset,setAsset]=useState<Asset>('USDC');
  const [source,setSource]=useState(6);
  const [destination,setDestination]=useState(0);

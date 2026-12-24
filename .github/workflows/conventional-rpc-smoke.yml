@@ -1,0 +1,25 @@
+name: Conventional RPC smoke
+on:
+  pull_request:
+    paths:
+      - 'src/protocol/conventionalRpc.ts'
+      - 'src/protocol/conventionalCctp.ts'
+      - 'scripts/conventional-rpc-probe.ts'
+      - '.github/workflows/conventional-rpc-smoke.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  read-only-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - name: Verify optimized independent RPC behavior
+        run: npx tsx --test tests/conventionalRpc.test.ts tests/conventionalCctp.test.ts
+      - name: Live read-only contract and fee checks on both mainnet directions (no wallet)
+        run: npx tsx scripts/conventional-rpc-probe.ts
