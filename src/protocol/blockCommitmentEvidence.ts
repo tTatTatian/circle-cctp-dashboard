@@ -54,3 +54,46 @@ export function verifyRawBlockTransactions(raw:Hex,block:unknown){
  if(!eq(indexedTrieRoot(txs),header.transactionsRoot))throw Error('Transaction root mismatch');
  return {transactionRootVerified:true as const,consensusAuthenticated:false as const,executionReplayed:false as const,authorization:false as const};
 }
+
+const scalar=(v:unknown):Hex=>{if(typeof v!=='string'||!/^0x[0-9a-f]{1,64}$/i.test(v))throw Error('Invalid signature scalar');return integer('0x'+BigInt(v).toString(16));};
+const parity=(v:unknown):Hex=>{const n=quantity(v);if(n>1n)throw Error('Invalid signature parity');return integer(v);};
+function accessList(v:unknown):Node[]{
+ if(!Array.isArray(v))throw Error('Access list missing');
+ return v.map(entry=>{const e=object(entry);if(!Array.isArray(e.storageKeys))throw Error('Access-list storage missing');return [bytes(e.address,20),e.storageKeys.map(k=>bytes(k,32))];});
+}
+export function encodeRpcTransaction(transaction:unknown,domain:0|6):Hex{
+ const t=object(transaction),type=quantity(t.type??'0x0'),to=t.to===null?'0x':bytes(t.to,20),data=bytes(t.input);
+ let fields:Node[];
+ if(type===126n&&domain===6){
+  const system=t.isSystemTx??false;
+  if(typeof system!=='boolean')throw Error('Invalid deposit system flag');
+  fields=[bytes(t.sourceHash,32),bytes(t.from,20),to,integer(t.mint??'0x0'),integer(t.value),integer(t.gas),system?'0x01':'0x',data];
+ }else if(type===0n){
+  fields=[integer(t.nonce),integer(t.gasPrice),integer(t.gas),to,integer(t.value),data,integer(t.v),scalar(t.r),scalar(t.s)];
+ }else if([1n,2n,3n,4n].includes(type)){
+  fields=[integer(t.chainId),integer(t.nonce),...(type===1n?[integer(t.gasPrice)]:[integer(t.maxPriorityFeePerGas),integer(t.maxFeePerGas)]),integer(t.gas),to,integer(t.value),data,accessList(t.accessList)];
+  if(type===3n){
+   if(!Array.isArray(t.blobVersionedHashes))throw Error('Missing blob hashes');
+   fields.push(integer(t.maxFeePerBlobGas),t.blobVersionedHashes.map(h=>bytes(h,32)));
+  }
+  if(type===4n){
+   if(!Array.isArray(t.authorizationList))throw Error('Missing authorization list');
+   fields.push(t.authorizationList.map(a=>{const x=object(a);return [integer(x.chainId),bytes(x.address,20),integer(x.nonce),parity(x.yParity??x.v),scalar(x.r),scalar(x.s)];}));
+  }
+  fields.push(parity(t.yParity??t.v),scalar(t.r),scalar(t.s));
+ }else throw Error('Unsupported transaction type');
+ const payload=toRlp(fields);
+ return type===0n?payload:('0x'+type.toString(16).padStart(2,'0')+payload.slice(2)) as Hex;
+}
+export function verifyRpcBlockTransactions(block:unknown,fullBlock:unknown,domain:0|6){
+ const b=object(block),full=object(fullBlock),header=reconstructHeader(b),fullHeader=reconstructHeader(full);
+ if(!eq(header.hash,fullHeader.hash)||!Array.isArray(b.transactions)||!Array.isArray(full.transactions)||full.transactions.length!==b.transactions.length||full.transactions.length>8192)throw Error('Full block mismatch');
+ const hashes=b.transactions.map(h=>bytes(h,32));
+ const encoded=full.transactions.map((tx,i)=>{
+  const t=object(tx),raw=encodeRpcTransaction(t,domain);
+  if(!eq(bytes(t.hash,32),hashes[i])||!eq(keccak256(raw),hashes[i])||quantity(t.transactionIndex)!==BigInt(i)||!eq(bytes(t.blockHash,32),header.hash)||quantity(t.blockNumber)!==header.height)throw Error('Encoded transaction identity mismatch at index '+i);
+  return raw;
+ });
+ if(!eq(indexedTrieRoot(encoded),header.transactionsRoot))throw Error('Transaction root mismatch');
+ return {transactionRootVerified:true as const,consensusAuthenticated:false as const,executionReplayed:false as const,authorization:false as const};
+}

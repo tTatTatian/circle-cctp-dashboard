@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {keccak256,toRlp,type Hex} from 'viem';
 import {indexedTrieRoot} from '../src/protocol/indexedTrieRoot';
-import {encodeModernReceipt,reconstructHeader,verifyBlockReceipts,verifyRawBlockTransactions} from '../src/protocol/blockCommitmentEvidence';
+import {encodeModernReceipt,reconstructHeader,verifyBlockReceipts,verifyRawBlockTransactions,verifyRpcBlockTransactions,encodeRpcTransaction} from '../src/protocol/blockCommitmentEvidence';
 const zero=(n:number)=>('0x'+'00'.repeat(n)) as Hex;
 test('indexed trie empty, singleton and two entries against explicit RLP nodes',()=>{
  assert.equal(indexedTrieRoot([]),keccak256('0x80'));
@@ -37,4 +37,14 @@ test('raw transaction evidence verifies the ordered trie and rejects modificatio
  const raw=toRlp([header,[['0x01','0x01','0x01',zero(20),'0x','0x','0x1b','0x01','0x01']],[]]);
  assert.equal(verifyRawBlockTransactions(raw,block).transactionRootVerified,true);
  assert.throws(()=>verifyRawBlockTransactions(toRlp([header,[['0x02']],[]]),block));
+});
+
+test('RPC transaction reconstruction verifies every hash and the transaction root',()=>{
+ const rpc={type:'0x0',nonce:'0x1',gasPrice:'0x1',gas:'0x1',to:zero(20),value:'0x0',input:'0x',v:'0x1b',r:('0x'+'00'.repeat(31)+'01'),s:'0x1',blockHash:block.hash,blockNumber:'0x1',transactionIndex:'0x0',hash};
+ assert.equal(encodeRpcTransaction(rpc,0),tx);
+ assert.equal(verifyRpcBlockTransactions(block,{...block,transactions:[rpc]},0).transactionRootVerified,true);
+ assert.throws(()=>verifyRpcBlockTransactions(block,{...block,transactions:[{...rpc,value:'0x1'}]},0));
+ const deposit={type:'0x7e',sourceHash:zero(32),from:zero(20),to:null,mint:'0x0',value:'0x0',gas:'0x1',isSystemTx:false,input:'0x'};
+ assert.equal(encodeRpcTransaction(deposit,6),'0x7e'+toRlp([zero(32),zero(20),'0x','0x','0x','0x01','0x','0x']).slice(2));
+ assert.throws(()=>encodeRpcTransaction(deposit,0));
 });
