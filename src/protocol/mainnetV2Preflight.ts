@@ -107,13 +107,17 @@ export async function inspectMainnetV2Route(source:number,destination:number,amo
   if(maxFee>=amount)return {speed,unavailable:'Minimum fee cannot fit amount'};
   if(!wallet)return {speed,minimumFeeBps:fee.minimumFeeBps,maxFee,feeEvidence,simulation:'Connect wallet separately to inspect balance and allowance'};
   const {tx}=mainnetDirectBurnPlan(source,destination,wallet,amount,speed,maxFee);
+  const blockNumber=s.observation.blockNumber;
   const reads=await Promise.all(s.clients.map(async c=>{
-   const [balance,allowance,gasBalance]=await Promise.all([c.readContract({address:src.token,abi:tokenAbi,functionName:'balanceOf',args:[tx.from]}),c.readContract({address:src.token,abi:tokenAbi,functionName:'allowance',args:[tx.from,tx.to]}),c.getBalance({address:tx.from})]);
+   const [balance,allowance,gasBalance]=await Promise.all([c.readContract({address:src.token,abi:tokenAbi,functionName:'balanceOf',args:[tx.from],blockNumber}),c.readContract({address:src.token,abi:tokenAbi,functionName:'allowance',args:[tx.from,tx.to],blockNumber}),c.getBalance({address:tx.from,blockNumber})]);
    if(balance<amount||allowance<amount||gasBalance===0n)return {balance,allowance,gasBalance,simulation:'Insufficient balance, allowance or gas; approval not submitted'};
+   const call=await c.call({account:tx.from,to:tx.to,data:tx.input,value:0n,blockNumber});
+   if((await c.getBlock({blockNumber})).hash!==s.observation.blockHash)throw Error('Wallet simulation block changed');
    const gas=await c.estimateGas({account:tx.from,to:tx.to,data:tx.input,value:0n});
-   return {balance,allowance,gasBalance,gas,simulation:'Exact burn gas estimate succeeded; not broadcast'};
+   return {balance,allowance,gasBalance,gas,callResult:call.data??'0x',simulation:'Exact burn gas estimate succeeded; not broadcast'};
   }));
-  return {speed,minimumFeeBps:fee.minimumFeeBps,maxFee,feeEvidence,reads};
+  requireMatchingEndpoint(reads.map(({gas,...read})=>read));
+  return {speed,minimumFeeBps:fee.minimumFeeBps,maxFee,feeEvidence,blockNumber,reads};
  }));
  return {source:s.observation,destination:d.observation,results,executionEnabled:false as const,warning:'Public RPC corroboration is not an audited fingerprint allowlist, historical settlement proof or transaction authorization'};
 }
