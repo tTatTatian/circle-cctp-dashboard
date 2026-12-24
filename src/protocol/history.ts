@@ -9,11 +9,13 @@ export function readUnifiedHistory(storage:JournalStorage){
    for(const record of new TransferJournal(storage,environment).list()){
     let asset:HistoryRecord['asset']=environment==='testnet'?'USDC':'Unknown';
     let protocol:string|undefined;
-    if(environment==='mainnet'){try{const route=JSON.parse(storage.getItem('circle-mainnet-intent:'+record.id)??'null')?.route;
+    let metadata:Partial<Pick<HistoryRecord,'wallet'|'source'|'destination'|'amount'|'speed'>>={};
+    if(environment==='mainnet'){try{const saved=JSON.parse(storage.getItem('circle-mainnet-intent:'+record.id)??'null');const route=saved?.route;const review=saved?.review;
+     if(typeof review?.wallet==='string'&&/^0x[0-9a-f]{40}$/i.test(review.wallet)&&Number.isInteger(route?.source)&&Number.isInteger(route?.destination)&&review.source===route.source&&review.destination===route.destination){metadata={wallet:review.wallet,source:route.source,destination:route.destination,amount:typeof review.amount==='string'?review.amount:undefined,speed:typeof route.speed==='string'?route.speed:undefined};}
      if(route?.asset==='USDC'||route?.asset==='EURC')asset=route.asset;
      if(['CCTP_V1','CCTP_V2','CCTPX'].includes(route?.protocol))protocol=route.protocol;
     }catch{errors.push('Mainnet intent unavailable for '+record.id);}}
-    records.push({...record,environment,asset,protocol});
+    records.push({...record,environment,asset,protocol,...metadata});
    }
   }catch{errors.push(environment+' journal unavailable; preserve local data for manual recovery.');}
  }
