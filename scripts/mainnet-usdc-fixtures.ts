@@ -92,7 +92,7 @@ async function fixture(source:number,destination:number,speed:'SLOW'|'FAST'){
    let destinationHash:Hex|undefined,stage='source transaction',sourceVerified=false,sourceUnavailable:string[]=[];
    try{
     const tx=await ss[0].getTransaction({hash:sourceHash});
-    try{directUsdcFixtureIntent(tx,source,destination,speed);}catch(e){counts.wrappedOrDifferentCalldata++;const reason=err(e);rejectedCalldata[reason]=(rejectedCalldata[reason]??0)+1;if(wrappedCandidates.length<96)wrappedCandidates.push({hash:sourceHash,to:tx.to,selector:tx.input.slice(0,10),reason});if(sourceHash===pinnedBaseFastBurn){const internalCalls=await Promise.all(ss.map(async p=>{try{return await inspectWrappedCalls(p,sourceHash,source,destination);}catch(e){return {unavailable:err(e)};}}));Object.assign(wrappedCandidates[wrappedCandidates.length-1],{internalCalls});}continue;}
+    try{directUsdcFixtureIntent(tx,source,destination,speed);}catch(e){counts.wrappedOrDifferentCalldata++;const reason=err(e);rejectedCalldata[reason]=(rejectedCalldata[reason]??0)+1;if(wrappedCandidates.length<96)wrappedCandidates.push({hash:sourceHash,to:tx.to,selector:tx.input.slice(0,10),reason});if(sourceHash===pinnedBaseFastBurn){const internalCalls=await Promise.all(ss.map(async p=>{try{return await inspectWrappedCalls(p,sourceHash,source,destination);}catch(e){return {unavailable:err(e)};}}));let circleMessage:unknown;try{const a=await attest(source,sourceHash);circleMessage={message:a.message,attestation:a.attestation,authorization:false};}catch(e){circleMessage={unavailable:err(e)};}Object.assign(wrappedCandidates[wrappedCandidates.length-1],{internalCalls,circleMessage});}continue;}
     counts.directCandidates++;
     stage='Circle attestation';
     const att=await attest(source,sourceHash);
