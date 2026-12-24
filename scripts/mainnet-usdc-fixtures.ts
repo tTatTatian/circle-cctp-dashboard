@@ -1,7 +1,7 @@
 import {createPublicClient,http,parseAbiItem,type PublicClient,type Hex} from 'viem';
 import {documentedUsdcNetwork} from '../src/protocol/usdcEvmNetworks';
 import {pacedFetch} from '../src/protocol/cctpxDestinationRpc';
-import {agreeFixtureObservations,directUsdcFixtureIntent,inspectDirectUsdcFixtureSource,inspectDirectUsdcFixtureDestination} from '../src/protocol/mainnetUsdcFixture';
+import {agreeFixtureObservations,isFixtureRpcUnavailable,directUsdcFixtureIntent,inspectDirectUsdcFixtureSource,inspectDirectUsdcFixtureDestination} from '../src/protocol/mainnetUsdcFixture';
 import {inspectHistoricalAttestation} from '../src/protocol/cctpxHistoricalAttestation';
 const deposited=parseAbiItem('event DepositForBurn(address indexed burnToken,uint256 amount,address indexed depositor,bytes32 mintRecipient,uint32 destinationDomain,bytes32 destinationTokenMessenger,bytes32 destinationCaller,uint256 maxFee,uint32 indexed minFinalityThreshold,bytes hookData)');
 const received=parseAbiItem('event MessageReceived(address indexed caller,uint32 sourceDomain,bytes32 indexed nonce,bytes32 sender,uint32 indexed finalityThresholdExecuted,bytes messageBody)');
@@ -26,13 +26,13 @@ async function observe<T>(domain:number,clients:PublicClient[],inspect:(p:Public
   const result=settled[i];
   if(result.status==='fulfilled'){good.push(result.value);continue;}
   const reason=err(result.reason),details=detail(result.reason);
-  const unavailable=/timeout|timed out|rate limit|\b429\b|\b503\b|fetch failed|network error|missing trie node|historical state (?:unavailable|not available)|pruned|archive (?:node|state) required/i.test(reason+' '+details);
+  const unavailable=isFixtureRpcUnavailable(reason,details);
   failures.push(new URL(urls[i]).hostname+': '+reason+(details?' ('+details+')':''));
   if(!unavailable)hardFailure=true;
  }
  if(hardFailure||good.length<2)throw Error('Independent observations: '+good.length+' verified; '+failures.join('; '));
  const first=good[0];for(const other of good.slice(1))agreeFixtureObservations(first,other);
- return first;
+ return {evidence:first,unavailable:failures};
 }
 async function attest(source:number,hash:Hex){
  const url=new URL('https://iris-api.circle.com/v2/messages/'+source);url.searchParams.set('transactionHash',hash);
@@ -61,7 +61,7 @@ async function fixture(source:number,destination:number,speed:'SLOW'|'FAST'){
  const sourceSeconds=source===6?2n:12n,destinationSeconds=destination===6?2n:12n;
  const end=sourceHead.number-3600n/sourceSeconds,span=1800n/sourceSeconds;
  let attempts=0,last='No matching direct finalized burn';
- const directFailures:Array<{sourceHash:Hex;destinationHash?:Hex;stage:string;reason:string}>=[];
+ const directFailures:Array<{sourceHash:Hex;destinationHash?:Hex;stage:string;reason:string;sourceVerified?:boolean;sourceUnavailable?:string[]}>=[];
  const rejectedCalldata:Record<string,number>=Object.create(null);
  const windowHours=[1,1.5,2,4,8,24];
  const blocked=(reason:string)=>({source,destination,speed,blocked:reason,counts,windowHours,directFailures,rejectedCalldata,executionAuthorized:false as const});
@@ -82,7 +82,7 @@ async function fixture(source:number,destination:number,speed:'SLOW'|'FAST'){
    if(seen.has(sourceHash))continue;
    seen.add(sourceHash);
    if(++attempts>96)return blocked('Discovery candidate bound exceeded: '+last);
-   let destinationHash:Hex|undefined,stage='source transaction';
+   let destinationHash:Hex|undefined,stage='source transaction',sourceVerified=false,sourceUnavailable:string[]=[];
    try{
     const tx=await ss[0].getTransaction({hash:sourceHash});
     try{directUsdcFixtureIntent(tx,source,destination,speed);}catch(e){counts.wrappedOrDifferentCalldata++;const reason=err(e);rejectedCalldata[reason]=(rejectedCalldata[reason]??0)+1;continue;}
@@ -90,7 +90,8 @@ async function fixture(source:number,destination:number,speed:'SLOW'|'FAST'){
     stage='Circle attestation';
     const att=await attest(source,sourceHash);
     stage='independent source verification';
-    const sourceEvidence=await observe(source,ss,peer=>inspectDirectUsdcFixtureSource(peer,{source,destination,speed,sourceHash,message:att.message}));
+    const sourceObservation=await observe(source,ss,peer=>inspectDirectUsdcFixtureSource(peer,{source,destination,speed,sourceHash,message:att.message}));
+    const sourceEvidence=sourceObservation.evidence;sourceVerified=true;sourceUnavailable=sourceObservation.unavailable;
     stage='destination nonce discovery';
     const timestamp=(await ss[0].getBlock({blockNumber:sourceEvidence.blockNumber})).timestamp;
     let start=await findTime(ds[0],destHead.number,timestamp,destinationSeconds);
@@ -104,12 +105,13 @@ async function fixture(source:number,destination:number,speed:'SLOW'|'FAST'){
     if(!destinationHash)throw Error('Destination nonce not located in bounded finalized window');
     stage='independent destination verification';
     const input={sourceEvidence,destinationHash,...att};
-    const destinationEvidence=await observe(destination,ds,peer=>inspectDirectUsdcFixtureDestination(peer,input));
+    const destinationObservation=await observe(destination,ds,peer=>inspectDirectUsdcFixtureDestination(peer,input));
+    const destinationEvidence=destinationObservation.evidence;
     // The historical trace blocker is deliberately reported separately; a
     // normal finalized receipt and signature check do not prove exact prestate.
     const historical=await Promise.all(ds.map(async peer=>{try{const p=await inspectHistoricalAttestation(peer,{hash:destinationHash!,chainId:dst.chainId,domain:destination,...att});return {trace:p.traceEvidence.status,configuration:p.configurationPrestate.status,nonceStorage:p.nonceStorage.status};}catch(e){return {unavailable:err(e)};}}));
-    return {source,destination,speed,sourceHash,destinationHash,sourceEvidence,destinationEvidence,historical,counts,windowHours,directFailures,rejectedCalldata,executionAuthorized:false};
-   }catch(e){last=err(e);directFailures.push({sourceHash,destinationHash,stage,reason:last});}
+    return {source,destination,speed,sourceHash,destinationHash,sourceEvidence,destinationEvidence,sourceUnavailable,destinationUnavailable:destinationObservation.unavailable,historical,counts,windowHours,directFailures,rejectedCalldata,executionAuthorized:false};
+   }catch(e){last=err(e);directFailures.push({sourceHash,destinationHash,stage,reason:last,sourceVerified,sourceUnavailable});}
   }
  }
  return blocked(last);
