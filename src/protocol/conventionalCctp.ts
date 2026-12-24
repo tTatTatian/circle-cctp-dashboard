@@ -404,7 +404,7 @@ export async function discoverConventionalBurns(wallet:Address,lookback=2000,bac
  await readRange(from,to);
  }
  return [...new Set(logs.map(l=>l.transactionHash).filter(isHash))].sort();
- });
+ },Math.min(240000,Math.max(30000,Number(scanEnd-start+1n)*12)));
  const fresh=requireAgreement(observations);
  // Cached hashes are discovery hints only; import still verifies canonical evidence.
  let previous:Hex[]=[];
