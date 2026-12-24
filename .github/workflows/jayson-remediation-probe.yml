@@ -1,0 +1,40 @@
+name: Jayson compatible remediation probe
+on:
+  push:
+    branches: [stage-5-349-dependency-probe]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Resolve patched Jayson version
+        run: |
+          npm view jayson version
+          npm view jayson@latest dependencies --json
+          version=$(npm view jayson version)
+          npm pkg delete overrides.jayson
+          npm pkg set overrides.jayson="$version"
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm ci --no-audit --no-fund
+      - name: Audit candidate
+        run: |
+          npm audit --omit=dev --json > audit-candidate.json || true
+          node scripts/check-runtime-audit.mjs audit-candidate.json
+          npm ls jayson stream-json @solana/web3.js || true
+      - run: npm test
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: jayson-remediation-candidate
+          path: |
+            package.json
+            package-lock.json
+            audit-candidate.json
+            tests/jaysonCompatibility.test.ts
