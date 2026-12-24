@@ -1,0 +1,65 @@
+name: USDC replay witness accumulation
+on:
+  push:
+    paths:
+      - scripts/accumulate-replay-witness-artifacts.ts
+      - src/protocol/replayWitnessAccumulator.ts
+      - src/protocol/replayStateView.ts
+      - .github/workflows/usdc-replay-witness-accumulation.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  accumulate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - run: npx --no-install tsx --test tests/replayWitnessAccumulator.test.ts
+      - name: Recover independently verified historical bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: replay-witness-bundles
+          run-id: 51660239283
+          github-token: ${{ github.token }}
+          path: prior-complete
+      - name: Recover independently verified main-branch bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: replay-witness-bundles
+          run-id: 51660640962
+          github-token: ${{ github.token }}
+          path: prior-main
+      - name: Accumulate historical proofs offline
+        run: |
+          set -o pipefail
+          npx --no-install tsx scripts/accumulate-replay-witness-artifacts.ts prior-complete/replay-witness-evidence prior-main/replay-witness-evidence | tee replay-witness-initial.jsonl
+          test -f replay-witness-accumulated/0.json
+          test -f replay-witness-accumulated/6.json
+      - name: Prioritize missing state using bounded public RPC only
+        env:
+          REPLAY_WITNESS_SEED_DIR: replay-witness-accumulated
+        run: |
+          set -o pipefail
+          npx --no-install tsx scripts/usdc-replay-witness-bundle.ts | tee replay-witness-incremental.jsonl
+      - name: Verify cumulative evidence again offline
+        run: |
+          set -o pipefail
+          npx --no-install tsx scripts/accumulate-replay-witness-artifacts.ts replay-witness-accumulated replay-witness-evidence | tee replay-witness-final.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: accumulated-replay-witnesses
+          path: |
+            replay-witness-accumulated/
+            replay-witness-initial.jsonl
+            replay-witness-incremental.jsonl
+            replay-witness-final.jsonl
+          retention-days: 90

@@ -1,9 +1,9 @@
-import {mkdirSync,writeFileSync} from 'node:fs';
+import {mkdirSync,writeFileSync,existsSync,readFileSync} from 'node:fs';
 import {decodeFunctionData,parseAbi,keccak256,encodeAbiParameters,toHex,type Hex} from 'viem';
 import {recoverCctpxAttestationSigners} from '../src/protocol/cctpxAttestationSignatures';
 import {reconstructHeader,verifyRpcBlockTransactions} from '../src/protocol/blockCommitmentEvidence';
 import {documentedUsdcNetwork} from '../src/protocol/usdcEvmNetworks';
-import {normalizeAccesses,traceAccessHints,verifyReplayAccount,verifyReplayBundle,type WitnessAccess,type WitnessEntry} from '../src/protocol/replayWitnessBundle';
+import {normalizeAccesses,traceAccessHints,verifyReplayAccount,verifyReplayBundle,parseWitnessProof,type WitnessAccess,type WitnessEntry} from '../src/protocol/replayWitnessBundle';
 const fixtures=[{domain:0,hash:'0x9ce7cf636fa948d58b47f72b914f872c94e6e8bc153f682b95f0dadcc8db85d0'},{domain:6,hash:'0xdc0e9aeaa49902f940013cc31d2ca62302ad0ebdfc9c61fe413a7776c102707b'}] as const;
 const output='replay-witness-evidence';mkdirSync(output,{recursive:true});
 const emit=(v:unknown)=>console.log(JSON.stringify(v));
@@ -55,9 +55,28 @@ async function inspect(f:typeof fixtures[number]){
  const priority=[...new Set(mandatory.map(a=>a.address))];
  const selected=[...priority.map(address=>all.find(a=>a.address===address)!),...all.filter(a=>!priority.includes(a.address))].slice(0,20).map(a=>({...a,slots:[...new Set([...mandatory.filter(m=>m.address===a.address).flatMap(m=>m.slots),...a.slots])].slice(0,32)}));
  const entries:WitnessEntry[]=[],sources:Record<string,unknown>[]=[],missing:string[]=[];
+ const seedDir=process.env.REPLAY_WITNESS_SEED_DIR;
+ const seedPath=seedDir?seedDir+'/'+f.domain+'.json':null;
+ const seeds=new Map<Hex,WitnessEntry>();
+ if(seedPath&&existsSync(seedPath)){
+  const data=readFileSync(seedPath,'utf8');if(data.length>32000000)throw Error('Seed artifact size exceeded');
+  const seed=JSON.parse(data);
+  if(reconstructHeader(seed.block).hash!==header.hash||reconstructHeader(seed.parent).hash!==parent.hash||seed.report.target!==f.hash)throw Error('Wrong seed fixture');
+  for(const e of seed.entries as WitnessEntry[]){const p=parseWitnessProof(e.proof);if(seeds.has(p.address))throw Error('Duplicate seed account');verifyReplayAccount(parent.stateRoot,{address:p.address,slots:p.storageProof.map(s=>s.key)},e);seeds.set(p.address,e);}
+ }
  const selector={blockHash:parent.hash,requireCanonical:true},number='0x'+parent.height.toString(16);
  for(const a of selected){
   let found=false;
+  const seed=seeds.get(a.address);
+  if(seed){
+   const p=parseWitnessProof(seed.proof),known=new Set(p.storageProof.map(s=>s.key));
+   if(a.slots.every(k=>known.has(k))){
+    // Re-select exact requested proof subset; the account proof itself is unchanged.
+    const raw=seed.proof as {storageProof:{key:string}[]};
+    const entry={...seed,proof:{...raw,storageProof:raw.storageProof.filter(s=>a.slots.includes(toHex(BigInt(s.key),{size:32})))}};
+    verifyReplayAccount(parent.stateRoot,a,entry);entries.push(entry);sources.push({address:a.address,proofHost:'verified-prior-artifact',codeHost:'verified-prior-artifact'});continue;
+   }
+  }
   for(const url of peers){
    if(Date.now()>deadline||count>=145)break;
    try{
@@ -79,7 +98,7 @@ async function inspect(f:typeof fixtures[number]){
   if(!found)missing.push(a.address);
  }
  const verifiedSelected=missing.length===0&&selected.length>0&&verifyReplayBundle(parent.stateRoot,selected,entries).verifiedAgainstSuppliedRoot;
- const report={domain:f.domain,target:f.hash,blockHash:header.hash,parentHash:parent.hash,parentStateRoot:parent.stateRoot,targetIndex:Number(BigInt(tx.transactionIndex)),transactionRootVerified,traceHost,hintAccounts:all.length,hintSlots:all.reduce((n,a)=>n+a.slots.length,0),selectedAccounts:selected.length,verifiedAccounts:entries.length,missing,selectedSlots:selected.reduce((n,a)=>n+a.slots.length,0),verifiedSelected,requests:count,accessCompletenessVerified:false,consensusAuthenticated:false,executionReplayed:false,authorization:false};
+ const report={domain:f.domain,target:f.hash,blockHash:header.hash,parentHash:parent.hash,parentStateRoot:parent.stateRoot,targetIndex:Number(BigInt(tx.transactionIndex)),transactionRootVerified,traceHost,hintAccounts:all.length,hintSlots:all.reduce((n,a)=>n+a.slots.length,0),selectedAccounts:selected.length,verifiedAccounts:entries.length,reusedAccounts:sources.filter(s=>s.proofHost==='verified-prior-artifact').length,missing,selectedSlots:selected.reduce((n,a)=>n+a.slots.length,0),verifiedSelected,requests:count,accessCompletenessVerified:false,consensusAuthenticated:false,executionReplayed:false,authorization:false};
  writeFileSync(output+'/'+f.domain+'.json',JSON.stringify({report,block,fullBlock,parent:parentRaw,selected,entries,sources},null,2));emit(report);
 }
 async function main(){for(const f of fixtures){try{await inspect(f);}catch(e){emit({domain:f.domain,error:explain(e),authorization:false});}}}
