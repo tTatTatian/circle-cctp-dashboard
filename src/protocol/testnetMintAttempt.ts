@@ -1,9 +1,9 @@
-import type {JournalStorage} from './journal';
+import {TransferJournal,type JournalStorage} from './journal';
 const key=(id:string)=>'circle-testnet-mint-attempt:'+id;
 export function hasTestnetMintAttempt(storage:JournalStorage,id:string){
  const raw=storage.getItem(key(id));
  if(raw===null)return false;
- try{const value=JSON.parse(raw);return !(value?.state==='rejected'&&/^0x[0-9a-f]{64}$/i.test(value.nonce)&&typeof value.attempt==='string'&&value.attempt.length>0);}
+ try{const value=JSON.parse(raw);if(!/^0x[0-9a-f]{64}$/i.test(value?.nonce)||typeof value.attempt!=='string'||!value.attempt)return true;if(value.state==='rejected')return false;if(value.state!=='reserved')return true;const record=new TransferJournal(storage).list().find(r=>r.id===id);return !(record?.state==='recovery-required'&&!record.destinationTx&&record.revertedMints?.some(e=>e.attempt===value.attempt&&e.nonce.toLowerCase()===value.nonce.toLowerCase()));}
  catch{return true;}
 }
 // A crash, timeout, lost response or unknown failure is not evidence of no send.
