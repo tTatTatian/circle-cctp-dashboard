@@ -114,10 +114,15 @@ export async function inspectMainnetV2Route(source:number,destination:number,amo
    const call=await c.call({account:tx.from,to:tx.to,data:tx.input,value:0n,blockNumber});
    if((await c.getBlock({blockNumber})).hash!==s.observation.blockHash)throw Error('Wallet simulation block changed');
    const gas=await c.estimateGas({account:tx.from,to:tx.to,data:tx.input,value:0n});
-   return {balance,allowance,gasBalance,gas,callResult:call.data??'0x',simulation:'Exact burn gas estimate succeeded; not broadcast'};
+   const fees=await c.estimateFeesPerGas();
+   const maxFeePerGas=fees.maxFeePerGas;
+   if(maxFeePerGas===undefined||maxFeePerGas<=0n||gas<=0n)throw Error('Invalid gas fee estimate');
+   const estimatedGasCost=gas*maxFeePerGas;
+   return {balance,allowance,gasBalance,gas,maxFeePerGas,estimatedGasCost,gasAffordable:gasBalance>=estimatedGasCost,callResult:call.data??'0x',simulation:'Exact burn gas estimate succeeded; not broadcast'};
   }));
-  requireMatchingEndpoint(reads.map(({gas,...read})=>read));
-  return {speed,minimumFeeBps:fee.minimumFeeBps,maxFee,feeEvidence,blockNumber,reads};
+  requireMatchingEndpoint(reads.map(read=>({balance:read.balance,allowance:read.allowance,gasBalance:read.gasBalance,callResult:'callResult' in read?read.callResult:null})));
+  const gasAffordable=reads.every(read=>'gasAffordable' in read&&read.gasAffordable===true);
+  return {speed,minimumFeeBps:fee.minimumFeeBps,maxFee,feeEvidence,blockNumber,reads,gasAffordable,executionAuthorized:false as const};
  }));
  return {source:s.observation,destination:d.observation,results,executionEnabled:false as const,warning:'Public RPC corroboration is not an audited fingerprint allowlist, historical settlement proof or transaction authorization'};
 }
