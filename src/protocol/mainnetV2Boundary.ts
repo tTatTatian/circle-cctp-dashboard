@@ -1,5 +1,5 @@
 import {pacedFetch} from './cctpxDestinationRpc';
-import {createPublicClient,http,parseAbi,getAddress,decodeFunctionResult,type Hex,type EIP1193Provider} from 'viem';
+import {createPublicClient,http,parseAbi,getAddress,serializeTransaction,decodeFunctionResult,type Hex,type EIP1193Provider} from 'viem';
 import {createReviewedV2SubmissionBoundary,type V2SubmissionHooks,type ReviewedV2Tx} from './testnetSubmissionBoundary';
 import {documentedUsdcNetwork} from './usdcEvmNetworks';
 import {mainnetDirectBurnPlan,inspectMainnetV2Route} from './mainnetV2Preflight';
@@ -79,6 +79,17 @@ export function mainnetV2JournalHooks(storage:JournalStorage,id:string,route:Exe
     if(await c.readContract({address:dst.messageTransmitter,abi:nonceAbi,functionName:'usedNonces',args:[nonce as Hex]})!==0n)throw Error('Nonce already consumed');
     const result=await c.call({account:getAddress(tx.from),to:getAddress(tx.to),data:tx.input,value:0n});
     if(!result.data||decodeFunctionResult({abi:nonceAbi,functionName:'receiveMessage',data:result.data})!==true)throw Error('Destination mint simulation failed');
+    const account=getAddress(tx.from),target=getAddress(tx.to);
+    const [gas,fees,balance]=await Promise.all([c.estimateGas({account,to:target,data:tx.input,value:0n}),c.estimateFeesPerGas(),c.getBalance({address:account})]);
+    if(gas<=0n||fees.maxFeePerGas===undefined||fees.maxFeePerGas<=0n)throw Error('Destination gas estimate unavailable');
+    let total=gas*fees.maxFeePerGas;
+    if(dst.domain===6){
+     const nonce=await c.getTransactionCount({address:account,blockTag:'pending'});
+     const envelope=serializeTransaction({type:'eip1559',chainId:dst.chainId,nonce,to:target,data:tx.input,value:0n,gas,maxFeePerGas:fees.maxFeePerGas,maxPriorityFeePerGas:fees.maxPriorityFeePerGas??0n});
+     const oracle={address:'0x420000000000000000000000000000000000000F',abi:parseAbi(['function getL1Fee(bytes) view returns (uint256)','function getOperatorFee(uint256) view returns (uint256)'])} as const;
+     const [l1,operator]=await Promise.all([c.readContract({...oracle,functionName:'getL1Fee',args:[envelope]}),c.readContract({...oracle,functionName:'getOperatorFee',args:[gas]})]);total+=l1+operator;
+    }
+    if(balance<total)throw Error('Destination wallet cannot afford estimated total gas');
     return {threshold:config.threshold,enabled:[...config.enabled].sort(),signatures};
    }));
    if(JSON.stringify(destProofs[0])!==JSON.stringify(destProofs[1])||snapshot()!==intent||storage.getItem(key(id))!==raw||JSON.stringify(assertOutstanding())!==JSON.stringify(record))throw Error('Mint proof or journal observations changed');
