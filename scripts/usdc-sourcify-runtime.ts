@@ -18,6 +18,7 @@ async function main(){
  const exact=valid(compiled)&&valid(deployed)&&keccak256(compiled)===expected&&keccak256(deployed)===expected;
  console.log(JSON.stringify({chain,address,runtimeMatch:result.runtimeMatch,exact,expected,compiledHash:valid(compiled)?keccak256(compiled):null,identityAuthenticated:false}));
  if(!exact){
+ let transformationMatch=false;
  if(valid(compiled)&&valid(deployed)){
  let reconstructed=compiled.slice(2);
  const allowed=chain===1?(address===contracts[0][1]?[[2143,43]]:[[23411,53]]):[[18391,20],[20106,20]];
@@ -32,7 +33,8 @@ async function main(){
  reconstructed=reconstructed.slice(0,offset*2)+value.slice(2)+reconstructed.slice((offset+length)*2);
  }
  const reconstructedHash=keccak256(('0x'+reconstructed) as Hex);
- console.log(JSON.stringify({chain,address,reconstructedHash,transformationMatch:acceptable&&reconstructedHash===expected&&keccak256(deployed)===expected,identityAuthenticated:false}));
+ transformationMatch=acceptable&&reconstructedHash===expected&&keccak256(deployed)===expected;
+ console.log(JSON.stringify({chain,address,reconstructedHash,transformationMatch,identityAuthenticated:false}));
  }
 
  const a=valid(compiled)?compiled.slice(2):'',b=valid(deployed)?deployed.slice(2):'';
@@ -43,7 +45,7 @@ async function main(){
  if(last&&last.start+last.length===i/2)last.length++;else ranges.push({start:i/2,length:1});
  }
  console.log(JSON.stringify({chain,address,deployedHash:valid(deployed)?keccak256(deployed):null,compiledBytes:a.length/2,deployedBytes:b.length/2,differenceRanges:ranges,transformations:result.runtimeBytecode?.transformations??null,transformationValues:result.runtimeBytecode?.transformationValues??null,diagnosticOnly:true}));
- failed=true;
+ if(!transformationMatch)failed=true;
  }
  }catch(e){failed=true;console.error(chain,address,String(e));}
  }
