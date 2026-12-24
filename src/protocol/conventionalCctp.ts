@@ -414,3 +414,21 @@ export async function cancelConventional(id:string){
  return 'External redemption verified on both RPCs.';
  });
  }
+
+ // Search recent destination mint events; each candidate requires full receipt verification.
+ export async function discoverConventionalMint(id:string){
+ const r=active().find(x=>x.id===id);
+ if(!r||!r.sourceHash||r.pending||r.mintHash)return false;
+ const {proof,amount,wallet}=await attested(r);
+ const dst=documentedUsdcNetwork(r.destination);
+ const used=requireAgreement(await independentRead(r.destination,'destination discovery nonce',c=>c.readContract({address:dst.messageTransmitter,abi:receiveAbi,functionName:'usedNonces',args:[proof.nonce as Hex]})));
+ if(used!==1n)return false;
+ const heads=await independentRead(r.destination,'destination discovery head',c=>c.getBlockNumber());
+ const end=heads.reduce((a,b)=>a<b?a:b),start=end>2000n?end-2000n:0n;
+ const hashes=requireAgreement(await independentRead(r.destination,'recent destination mint events',async c=>{
+ const logs=await c.getLogs({address:dst.token,event:abi[5],args:{from:zero,to:wallet},fromBlock:start,toBlock:end});
+ return [...new Set(logs.filter(l=>l.args.value===amount-proof.feeExecuted).map(l=>l.transactionHash).filter(isHash))].sort();
+ }));
+ for(const hash of hashes){try{await recoverConventionalMint(id,hash);return true;}catch{/* Candidate is not verified; never infer settlement. */}}
+ return false;
+ }
