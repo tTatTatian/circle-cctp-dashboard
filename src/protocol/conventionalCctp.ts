@@ -78,7 +78,7 @@ export function conventionalRecords(storage:Pick<Storage,'getItem'>=localStorage
   assertReview(r);
   if(typeof r.id!=='string'||!['approval','burn','mint','settled','cancelled'].includes(r.phase)||r.pending!==undefined&&!['approval','burn','mint'].includes(r.pending)||[r.approvalHash,r.sourceHash,r.mintHash].some(h=>h!==undefined&&!isHash(h)))throw Error('Invalid conventional history');
  }
- if(data.filter(r=>!['settled','cancelled'].includes(r.phase)).length>1||new Set(data.map(r=>r.id)).size!==data.length||data.some(r=>r.pending!==undefined&&!Number.isSafeInteger(r.pendingNonce)||r.sourceHash&&r.phase==='approval'||r.mintHash&&!r.sourceHash||r.phase==='settled'&&(!r.sourceHash||!r.mintHash)||r.phase==='cancelled'&&r.pending))throw Error('Inconsistent conventional journal');
+ if(data.filter(r=>!['settled','cancelled'].includes(r.phase)&&(!r.sourceHash||r.pending)).length>1||new Set(data.map(r=>r.id)).size!==data.length||data.some(r=>r.pending!==undefined&&!Number.isSafeInteger(r.pendingNonce)||r.sourceHash&&r.phase==='approval'||r.mintHash&&!r.sourceHash||r.phase==='settled'&&(!r.sourceHash||!r.mintHash)||r.phase==='cancelled'&&r.pending))throw Error('Inconsistent conventional journal');
  const hashes=data.flatMap(r=>[r.approvalHash,r.sourceHash,r.mintHash].filter(Boolean).map((h:string)=>h.toLowerCase()));
  if(new Set(hashes).size!==hashes.length)throw Error('Duplicate transaction hash in conventional history');
  return data;
@@ -348,7 +348,7 @@ export async function cancelConventional(id:string){
  if(!isHash(hash)||![0,6].includes(source))throw Error('Invalid source network or transaction hash');
  const existing=conventionalRecords().find(r=>r.sourceHash&&eq(r.sourceHash,hash));
  if(existing){if(!eq(existing.wallet,wallet))throw Error('Wallet mismatch');return existing;}
- if(active().length)throw Error('Reconcile existing local transfer before importing another');
+ if(active().some(r=>r.pending||!r.sourceHash))throw Error('Reconcile unresolved wallet submission before importing another');
  const src=documentedUsdcNetwork(source);
  const observations=await independentRead(source,'original burn import',async c=>{
  const [tx,receipt]=await Promise.all([c.getTransaction({hash}),c.getTransactionReceipt({hash})]);
