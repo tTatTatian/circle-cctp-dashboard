@@ -36,7 +36,7 @@ export function mainnetV2JournalHooks(storage:JournalStorage,id:string,route:Exe
    if(maxFee>review.maxFee)throw Error('Fee cap exceeded');
    const preflight=await inspectMainnetV2Route(route.source,route.destination,review.amount,review.wallet);
    const speed=preflight.results.find(r=>r.speed===route.speed);
-   if(!speed||'unavailable' in speed||speed.maxFee>maxFee||!('reads' in speed)||!speed.reads?.every(x=>'gas' in x&&x.gas>0n))throw Error('Current exact burn simulation, fee or balance unavailable');
+   if(!speed||'unavailable' in speed||speed.maxFee>maxFee||!('reads' in speed)||!speed.reads?.every(x=>'gas' in x&&typeof x.gas==='bigint'&&x.gas>0n))throw Error('Current exact burn simulation, fee or balance unavailable');
    const peers=clients(src.domain);
    const blocks=await Promise.all(peers.map(async c=>{if(await c.getChainId()!==src.chainId)throw Error('Source RPC mismatch');return c.getBlock({blockTag:'finalized'});}));
    const anchor=blocks[0].number<blocks[1].number?blocks[0].number:blocks[1].number;

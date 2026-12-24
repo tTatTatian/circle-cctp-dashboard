@@ -48,9 +48,9 @@ export async function inspectV2Endpoint(peer:PublicClient,local:Network,remote:N
  const m={address:getAddress(local.tokenMessenger),abi:messengerAbi,blockNumber} as const,t={address:getAddress(local.messageTransmitter),abi:transmitterAbi,blockNumber} as const,n={address:getAddress(local.tokenMinter),abi:minterAbi,blockNumber} as const,u={address:local.token,abi:tokenAbi,blockNumber} as const;
  const [domain,version,body,transmitter,minter,remoteMessenger,localMessenger,localToken,decimals,transmitterPaused,minterPaused,tokenPaused,limit,minFee,threshold,attesterCount]=await Promise.all([
   peer.readContract({...t,functionName:'localDomain'}),peer.readContract({...t,functionName:'version'}),peer.readContract({...m,functionName:'messageBodyVersion'}),peer.readContract({...m,functionName:'localMessageTransmitter'}),peer.readContract({...m,functionName:'localMinter'}),peer.readContract({...m,functionName:'remoteTokenMessengers',args:[remote.domain]}),
-  peer.readContract({...n,functionName:'localTokenMessenger'}),peer.readContract({...n,functionName:'getLocalToken',args:[remote.domain,word(remote.token)]}),peer.readContract({...u,functionName:'decimals'}),peer.readContract({...t,functionName:'paused'}),peer.readContract({...n,functionName:'paused'}),peer.readContract({...u,functionName:'paused'}),peer.readContract({...n,functionName:'burnLimitsPerMessage',args:[local.token]}),peer.readContract({...m,functionName:'getMinFeeAmount',args:[amount]}),peer.readContract({...t,functionName:'signatureThreshold'}),peer.readContract({...t,functionName:'getNumEnabledAttesters'})
+  peer.readContract({...n,functionName:'localTokenMessenger'}),peer.readContract({...n,functionName:'getLocalToken',args:[remote.domain,word(remote.token)]}),peer.readContract({...u,functionName:'decimals'}),peer.readContract({...t,functionName:'paused'}),peer.readContract({...n,functionName:'paused'}),peer.readContract({...u,functionName:'paused'}),peer.readContract({...n,functionName:'burnLimitsPerMessage',args:[local.token]}),peer.readContract({...m,functionName:'getMinFeeAmount',args:[amount]}).catch(()=>null),peer.readContract({...t,functionName:'signatureThreshold'}),peer.readContract({...t,functionName:'getNumEnabledAttesters'})
  ]);
- if(domain!==local.domain||version!==1||body!==1||!eq(transmitter,local.messageTransmitter)||!eq(minter,local.tokenMinter)||!eq(remoteMessenger,word(remote.tokenMessenger))||!eq(localMessenger,local.tokenMessenger)||!eq(localToken,local.token)||decimals!==6||transmitterPaused||minterPaused||tokenPaused||limit<amount||minFee>=amount||threshold<1n||threshold>attesterCount||attesterCount>256n)throw Error('Endpoint configuration, pause state, token mapping or burn limit mismatch');
+ if(domain!==local.domain||version!==1||body!==1||!eq(transmitter,local.messageTransmitter)||!eq(minter,local.tokenMinter)||!eq(remoteMessenger,word(remote.tokenMessenger))||!eq(localMessenger,local.tokenMessenger)||!eq(localToken,local.token)||decimals!==6||transmitterPaused||minterPaused||tokenPaused||limit<amount||minFee!==null&&minFee>=amount||threshold<1n||threshold>attesterCount||attesterCount>256n)throw Error('Endpoint configuration, pause state, token mapping or burn limit mismatch');
  const fingerprints=await Promise.all([fingerprint(peer,m.address,blockNumber,true),fingerprint(peer,t.address,blockNumber,true),fingerprint(peer,n.address,blockNumber,false),fingerprint(peer,u.address,blockNumber,false)]);
  if((await peer.getBlock({blockNumber})).hash!==block.hash)throw Error('Endpoint block changed');
  return {domain,chainId:local.chainId,blockNumber,blockHash:block.hash,remoteDomain:remote.domain,localToken,limit,minFee,threshold,attesterCount,fingerprints};
@@ -80,9 +80,11 @@ export async function inspectMainnetV2Route(source:number,destination:number,amo
   const fee=speed==='SLOW'?fees.standard:fees.fast;
   if('unavailable' in fee)return {speed,unavailable:fee.unavailable};
   const estimated=minimumFeeUnits(amount,fee.minimumFeeBps);
-  const maxFee=estimated>s.observation.minFee?estimated:s.observation.minFee;
+  const onchainMinimum=s.observation.minFee;
+  const maxFee=onchainMinimum!==null&&onchainMinimum>estimated?onchainMinimum:estimated;
+  const feeEvidence=onchainMinimum===null?'On-chain fee getter unavailable; explicit Circle API quote only, exact wallet simulation required':'Circle API and on-chain fee floor compared';
   if(maxFee>=amount)return {speed,unavailable:'Minimum fee cannot fit amount'};
-  if(!wallet)return {speed,minimumFeeBps:fee.minimumFeeBps,maxFee,simulation:'Connect wallet separately to inspect balance and allowance'};
+  if(!wallet)return {speed,minimumFeeBps:fee.minimumFeeBps,maxFee,feeEvidence,simulation:'Connect wallet separately to inspect balance and allowance'};
   const {tx}=mainnetDirectBurnPlan(source,destination,wallet,amount,speed,maxFee);
   const reads=await Promise.all(s.clients.map(async c=>{
    const [balance,allowance,gasBalance]=await Promise.all([c.readContract({address:src.token,abi:tokenAbi,functionName:'balanceOf',args:[tx.from]}),c.readContract({address:src.token,abi:tokenAbi,functionName:'allowance',args:[tx.from,tx.to]}),c.getBalance({address:tx.from})]);
@@ -90,7 +92,7 @@ export async function inspectMainnetV2Route(source:number,destination:number,amo
    const gas=await c.estimateGas({account:tx.from,to:tx.to,data:tx.input,value:0n});
    return {balance,allowance,gasBalance,gas,simulation:'Exact burn gas estimate succeeded; not broadcast'};
   }));
-  return {speed,minimumFeeBps:fee.minimumFeeBps,maxFee,reads};
+  return {speed,minimumFeeBps:fee.minimumFeeBps,maxFee,feeEvidence,reads};
  }));
  return {source:s.observation,destination:d.observation,results,executionEnabled:false as const,warning:'Public RPC corroboration is not an audited fingerprint allowlist, historical settlement proof or transaction authorization'};
 }
