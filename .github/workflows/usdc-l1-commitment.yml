@@ -1,0 +1,35 @@
+name: USDC Base L1 exact output claim diagnostics
+on:
+  push:
+    paths:
+      - scripts/usdc-l1-commitment.ts
+      - scripts/mainnet-release-report.ts
+      - src/protocol/releaseReadiness.ts
+      - .github/workflows/usdc-l1-commitment.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - run: |
+          set -o pipefail
+          npx --no-install tsx scripts/usdc-l1-commitment.ts | tee usdc-l1-commitment.jsonl
+      - run: npx --no-install tsx scripts/mainnet-release-report.ts > mainnet-release-report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: usdc-l1-commitment
+          path: |
+            usdc-l1-commitment.jsonl
+            mainnet-release-report.json
+          if-no-files-found: error
