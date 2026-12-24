@@ -66,7 +66,7 @@ export async function inspectMainnetTransfer(id:string,input:Input){
   const mintCandidate=validateRecoveryMint({from:review.wallet,to:transmitter,data},{wallet:review.wallet,transmitter,message:input.message,attestation:input.attestation});
   return {...evidence,missingSettlementEvidence,historicalAttestation:historical,sourceTransmitterIdentity:sourceIdentities?.[0]??null,transmitterIdentity:identities[0],mintCandidate};
  }
- return {...evidence,sourceTransmitterIdentity:sourceIdentities?.[0]??null,transmitterIdentity:identities[0]};
+ return {...evidence,missingSettlementEvidence,historicalAttestation:historical,sourceTransmitterIdentity:sourceIdentities?.[0]??null,transmitterIdentity:identities[0]};
  });
 }
 // Read-only candidate evidence. Local storage is not authenticated; audited contract
