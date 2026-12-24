@@ -393,3 +393,24 @@ export async function cancelConventional(id:string){
  if(used===1n)return 'Nonce consumed — destination receipt must be verified before marking completed.';
  throw Error('Unexpected destination nonce state');
  }
+
+ // Recover an externally submitted direct mint using canonical receipt evidence.
+ export async function recoverConventionalMint(id:string,hash:Hex){
+ return withRecoveryLock(async()=>{
+ const r=active().find(x=>x.id===id);
+ if(!r||!r.sourceHash||r.pending||r.mintHash||!isHash(hash))throw Error('No eligible transfer for destination recovery');
+ const {message,proof,amount,wallet}=await attested(r);
+ const dst=documentedUsdcNetwork(r.destination);
+ const evidence=requireAgreement(await independentRead(r.destination,'external mint recovery',async c=>{
+ const [tx,receipt,used]=await Promise.all([c.getTransaction({hash}),c.getTransactionReceipt({hash}),c.readContract({address:dst.messageTransmitter,abi:receiveAbi,functionName:'usedNonces',args:[proof.nonce as Hex]})]);
+ if(!tx.to||!eq(tx.to,dst.messageTransmitter)||!eq(tx.hash,hash)||!eq(receipt.transactionHash,hash)||tx.value!==0n||receipt.status!=='success'||used!==1n||tx.blockHash!==receipt.blockHash||(await c.getBlock({blockNumber:receipt.blockNumber})).hash!==receipt.blockHash)throw Error('Canonical destination settlement not verified');
+ const decoded=decodeFunctionData({abi:receiveAbi,data:tx.input});
+ if(decoded.functionName!=='receiveMessage'||!eq(decoded.args[0],message))throw Error('Destination message differs from original burn');
+ const transfers=receipt.logs.filter(l=>eq(l.address,dst.token)).flatMap(l=>{try{const event=decodeEventLog({abi,data:l.data,topics:l.topics});return event.eventName==='Transfer'&&eq(event.args.from,zero)&&eq(event.args.to,wallet)?[event.args.value]:[];}catch{return [];}});
+ if(transfers.length!==1||transfers[0]!==amount-proof.feeExecuted)throw Error('Exact destination mint not verified');
+ return {blockHash:receipt.blockHash,attestation:decoded.args[1]};
+ }));
+ r.mintHash=hash;r.mintMessage=message;r.mintAttestation=evidence.attestation;r.phase='settled';save(r);
+ return 'External redemption verified on both RPCs.';
+ });
+ }
