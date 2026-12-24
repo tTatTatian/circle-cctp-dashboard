@@ -1,5 +1,4 @@
 import {createPublicClient,http,getAddress,parseAbiItem,type Hex,type PublicClient} from 'viem';
-import {baseSepolia} from 'viem/chains';
 import {TransferJournal,type JournalStorage} from './journal';
 import {withRecoveryLock} from './recoveryLock';
 import {validateStablecoinAmount} from './bridgeKit';
@@ -30,8 +29,8 @@ export function readBurnReservation(storage:JournalStorage,id:string){
  return {r,expected,raw};
 }
 export function hasBurnReservation(storage:JournalStorage,id:string){return storage.getItem(reservationKey(id))!==null;}
-const sourceClient=()=>createPublicClient({chain:baseSepolia,transport:http('https://base-sepolia-rpc.publicnode.com',{timeout:10000,retryCount:0})});
-const peerClient=()=>createPublicClient({chain:baseSepolia,transport:http('https://sepolia.base.org',{timeout:10000,retryCount:0})});
+const sourceClient=()=>createPublicClient({transport:http('https://base-sepolia-rpc.publicnode.com',{timeout:10000,retryCount:0})});
+const peerClient=()=>createPublicClient({transport:http('https://sepolia.base.org',{timeout:10000,retryCount:0})});
 // Called before forwarding the raw burn. A reservation is NOT proof that a burn happened.
 export async function reserveBurnRequest(storage:JournalStorage,id:string,tx:BurnTx,requestedNonce:unknown){
  const intent=storage.getItem('circle-testnet-intent:'+id),record=new TransferJournal(storage).list().find(x=>x.id===id);
