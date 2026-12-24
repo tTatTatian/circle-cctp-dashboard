@@ -9,7 +9,7 @@ const hex=(x:unknown):x is Hex=>typeof x==='string'&&/^0x(?:[0-9a-f]{2})+$/i.tes
 const err=(e:unknown)=>e instanceof Error?e.message.split('\n')[0]:String(e);
 const detail=(e:unknown)=>{const d=(e as {details?:unknown})?.details;return (typeof d==='string'?d:'').slice(0,300);};
 // Public transaction hashes observed by stage 5.366 discovery; never a settlement assertion.
-const pinnedEthereumBurns={SLOW:'0x476d4632c92ac4c3a1a72ce80e40ff97d21455976de3be3822e2770f10799196',FAST:'0x6295d0cac0238d4ef4d80384c70473a14881a17a32f381123ee335224057dd6f'} as const;
+const pinnedEthereumBurns={SLOW:'0x2b14beba4aeac97ed5903b350322bdd37fdb3e67af5b1d963b8f3f8ca48b99ac',FAST:'0x6295d0cac0238d4ef4d80384c70473a14881a17a32f381123ee335224057dd6f'} as const;
 function peers(domain:number){
  const n=documentedUsdcNetwork(domain);
  return n.urls.slice(0,3).map(url=>createPublicClient({transport:http(url,{timeout:60000,retryCount:0,fetchFn:pacedFetch(url)})}));
@@ -51,11 +51,12 @@ async function fixture(source:number,destination:number,speed:'SLOW'|'FAST'){
  let attempts=0,last='No matching direct finalized burn';
  const directFailures:Array<{sourceHash:Hex;destinationHash?:Hex;stage:string;reason:string;sourceVerified?:boolean;sourceUnavailable?:string[]}>=[];
  const rejectedCalldata:Record<string,number>=Object.create(null);
- const windowHours=[1,1.5,2,4,8,24];
+ // Bounded contiguous half-hour samples for the reverse route; retain older probes.
+ const windowHours=source===6?[...Array.from({length:24},(_,i)=>1+i/2),16,24,36,48]:[1,1.5,2,4,8,24];
  const blocked=(reason:string)=>({source,destination,speed,blocked:reason,counts,windowHours,directFailures,rejectedCalldata,executionAuthorized:false as const});
  const counts={windows:0,events:0,routeEvents:0,wrappedOrDifferentCalldata:0,directCandidates:0};
  const seen=new Set<Hex>();
- for(let window=source===0&&destination===6?-1:0;window<6;window++){
+ for(let window=source===0&&destination===6?-1:0;window<windowHours.length;window++){
   let hashes:Hex[];
   if(window===-1)hashes=[pinnedEthereumBurns[speed]];
   else{
