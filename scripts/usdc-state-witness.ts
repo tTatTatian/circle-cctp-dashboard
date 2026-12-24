@@ -11,7 +11,14 @@ function parseProof(raw:unknown):Parameters<typeof verifyStateWitness>[3]{
  if(!p||!Array.isArray(p.storageProof))throw Error('Malformed proof object');
  return {address:hex(p.address),accountProof:nodes(p.accountProof),storageHash:hex(p.storageHash),codeHash:hex(p.codeHash),nonce:BigInt(hex(p.nonce)),balance:BigInt(hex(p.balance)),storageProof:p.storageProof.map(x=>({key:hex(x.key),value:BigInt(hex(x.value)),proof:nodes(x.proof)}))};
 }
-async function historicalProof(client:PublicClient,address:Hex,slots:Hex[],height:bigint,hash:Hex){
+async function historicalProof(client:PublicClient,address:Hex,slots:Hex[],height:bigint,hash:Hex,preferHash=false){
+ if(preferHash){
+  // One bounded delayed retry against the public endpoint that supplied a valid hash proof.
+  for(let attempt=0;attempt<2;attempt++){
+   await new Promise(resolve=>setTimeout(resolve,attempt===0?1200:4000));
+   try{const raw=await client.request({method:'eth_getProof',params:[address,slots,{blockHash:hash,requireCanonical:true}]} as never);return {proof:parseProof(raw),selector:'hash'};}catch(e){if(attempt===1)break;}
+  }
+ }
  try{return {proof:await client.getProof({address,storageKeys:slots,blockNumber:height}),selector:'number'};}
  catch(first){
   // Only retry the RPC request, not a cryptographically invalid proof.
@@ -38,7 +45,7 @@ async function main(){
  for(const height of [tx.blockNumber-1n,tx.blockNumber]){
  const block=await client.getBlock({blockNumber:height});
  const slots=[slot,toHex(4n,{size:32}),proxySlot,...membershipSlots];
- const {proof,selector}=await historicalProof(client,tx.to,slots,height,block.hash);
+ const {proof,selector}=await historicalProof(client,tx.to,slots,height,block.hash,new URL(url).hostname==='1rpc.io');
  const verified=verifyStateWitness(block.stateRoot,tx.to,slots,proof);
  let headerHashVerified=false,configurationWitnessVerified=false,configurationReason:string|undefined;
  try{
