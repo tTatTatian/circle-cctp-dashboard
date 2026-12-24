@@ -37,7 +37,8 @@ export async function inspectRecordedMainnetUsdc(id:string){
   },'mainnet');
   if(!scanned.hash)return 'Nonce consumed — searching bounded receipt ranges (next block '+scanned.nextBlock+')';
   evidence=await inspectMainnetTransfer(id,{...input,destinationHash:scanned.hash});
-  return 'Discovered destination candidate '+scanned.hash+' — '+evidence.status+'; not recorded or settled without authenticated evidence';
+  return 'Discovered destination candidate '+scanned.hash+' — '+evidence.status+'; not recorded or settled. Outstanding verification: '+evidence.missingSettlementEvidence.join(', ');
  }
- return evidence.status==='candidate-settlement-evidence'?'Candidate finalized delivery — historical contract/attester authentication still required':evidence.status==='candidate-delivery-evidence'?'Candidate delivery — finality or authentication pending':evidence.status==='destination-evidence-required'?'Nonce consumed — destination receipt required':'Candidate unused nonce — retry remains disabled';
+ if(evidence.status==='candidate-settlement-evidence')return 'Candidate finalized delivery — outstanding verification: '+evidence.missingSettlementEvidence.join(', ');
+ return evidence.status==='candidate-delivery-evidence'?'Candidate delivery — finality or authentication pending':evidence.status==='destination-evidence-required'?'Nonce consumed — destination receipt required':'Candidate unused nonce — retry remains disabled';
 }
