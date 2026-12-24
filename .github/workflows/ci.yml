@@ -217,5 +217,7 @@ jobs:
           name: usdc-evm-network-evidence
           path: usdc-evm-network-evidence.json
           if-no-files-found: warn
+      - name: Read-only testnet source recovery peer observations
+        run: timeout 60s ./node_modules/.bin/tsx scripts/probeTestnetSourcePeers.ts || echo 'Source peer diagnostic unavailable; no execution authorization'
       - run: npm test
       - run: npm run build

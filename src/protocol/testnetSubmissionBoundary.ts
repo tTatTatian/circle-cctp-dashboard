@@ -10,7 +10,7 @@ const equal=(x:unknown,y:string)=>typeof x==='string'&&x.toLowerCase()===y.toLow
 const hash=(x:unknown):x is Hex=>typeof x==='string'&&/^0x[0-9a-fA-F]{64}$/.test(x);
 type Tx={from:string;to:string;input:Hex};
 type Kind='approval-zero'|'approval'|'burn'|'mint';
-type Hooks={attestation:(sourceHash:Hex)=>Promise<{message:Hex;attestation:Hex}>;reserveMint:(nonce:string)=>()=>void;record:(side:'sourceTx'|'destinationTx',hash:Hex)=>void;progress?:(message:string,hash?:string,chain?:number)=>void};
+type Hooks={reserveBurn?:(tx:Tx,requestedNonce:unknown)=>Promise<void>;attestation:(sourceHash:Hex)=>Promise<{message:Hex;attestation:Hex}>;reserveMint:(nonce:string)=>()=>void;record:(side:'sourceTx'|'destinationTx',hash:Hex)=>void;progress?:(message:string,hash?:string,chain?:number)=>void};
 export function createTestnetSubmissionBoundary(raw:EIP1193Provider,review:{wallet:string;amount:bigint;speed:'FAST'|'SLOW'},hooks:Hooks){
  const wallet=getAddress(review.wallet);
  const expected:DirectUsdcExpected={wallet,recipient:wallet,amount:review.amount,sourceDomain:6,destinationDomain:0,burnToken:TESTNET_USDC,sourceMessenger:TESTNET_MESSENGER,destinationMessenger:TESTNET_MESSENGER,speed:review.speed};
@@ -55,6 +55,11 @@ export function createTestnetSubmissionBoundary(raw:EIP1193Provider,review:{wall
    if(attempted.has(kind))throw Error('Repeated wallet submission prohibited');
    const accounts=await send({method:'eth_accounts'});
    if(!Array.isArray(accounts)||!equal(accounts[0],wallet)||Number(await send({method:'eth_chainId'}))!==chain||phase!=='active')throw Error('Wallet or chain changed before submission');
+   if(kind==='burn'&&hooks.reserveBurn){
+    await hooks.reserveBurn(tx,p.nonce);
+    const current=await send({method:'eth_accounts'});
+    if(!Array.isArray(current)||!equal(current[0],wallet)||Number(await send({method:'eth_chainId'}))!==chain||phase!=='active')throw Error('Wallet or chain changed after burn reservation');
+   }
    const release=nonce?hooks.reserveMint(nonce):undefined;
    attempted.add(kind);
    if(kind==='burn')burnPossible=true;
@@ -74,5 +79,5 @@ export function createTestnetSubmissionBoundary(raw:EIP1193Provider,review:{wall
    return result;
   }finally{busy=false;}
  }}) as EIP1193Provider;
- return {provider,activate(){if(phase!=='review')throw Error('Wallet boundary already used');phase='active';},close(){phase='closed';},canCancel(){return rejected&&!burnPossible&&!uncertain&&!busy;}};
+ return {provider,activate(){if(phase!=='review')throw Error('Wallet boundary already used');phase='active';},close(){phase='closed';},canCancel(){return rejected&&!burnPossible&&!uncertain&&!busy;},closedWithoutBurn(){return phase==='closed'&&!burnPossible&&!uncertain&&!busy;}};
 }

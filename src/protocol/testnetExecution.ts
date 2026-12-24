@@ -8,6 +8,7 @@ import {withRecoveryLock} from './recoveryLock';
 import {createTestnetSubmissionBoundary} from './testnetSubmissionBoundary';
 import {reserveTestnetMintAttempt} from './testnetMintAttempt';
 import {lookupTestnetAttestation} from './attestation';
+import {reserveBurnRequest} from './testnetBurnRecovery';
 import type {Hex} from 'viem';
 export async function executeTestnetUsdc(provider:EIP1193Provider,amount:string,expectedWallet:string,review:{fees:string;createdAt:number;speed:'FAST'|'SLOW'},onProgress:(message:string,hash?:string,chain?:number)=>void=()=>{}){
  const units=validateStablecoinAmount(amount);
@@ -19,6 +20,7 @@ export async function executeTestnetUsdc(provider:EIP1193Provider,amount:string,
  const id=crypto.randomUUID();
  const wrapped=await switchToBaseSepolia(provider);
  const boundary=createTestnetSubmissionBoundary(wrapped,{wallet:expectedWallet,amount:units,speed:review.speed},{
+   reserveBurn:(tx,nonce)=>reserveBurnRequest(window.localStorage,id,tx,nonce),
    attestation:async hash=>{
     const data=await lookupTestnetAttestation(6,hash,AbortSignal.timeout(15000)) as {messages:{status:string;message:Hex;attestation:Hex}[]};
     if(data.messages.length!==1||data.messages[0].status!=='complete')throw Error('Fresh Circle attestation unavailable');
@@ -50,9 +52,10 @@ export async function executeTestnetUsdc(provider:EIP1193Provider,amount:string,
  try{
  const result=await kit.bridge(params);
  window.localStorage.setItem('circle-testnet-result:'+id,JSON.stringify(result,(_key,value)=>typeof value==='bigint'?value.toString():value));
- journal.advance(id,boundary.canCancel()?'cancelled':'recovery-required');
+ boundary.close();
+ journal.advance(id,boundary.canCancel()||result.state==='error'&&boundary.closedWithoutBurn()?'cancelled':'recovery-required');
  return {id,result};
- }catch(error){journal.advance(id,boundary.canCancel()?'cancelled':'recovery-required');throw error;}finally{boundary.close();}
+ }catch(error){boundary.close();journal.advance(id,boundary.closedWithoutBurn()?'cancelled':'recovery-required');throw error;}finally{boundary.close();}
  });
 }
 // UI invokes only after a displayed quote and explicit user confirmation.
