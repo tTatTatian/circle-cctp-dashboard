@@ -1,0 +1,26 @@
+name: Native USDC fingerprint diagnostics
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - scripts/usdc-token-fingerprints.ts
+      - .github/workflows/usdc-token-fingerprints.yml
+permissions:
+  contents: read
+jobs:
+  fingerprints:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx --no-install tsx scripts/usdc-token-fingerprints.ts > usdc-token-fingerprints.jsonl
+      - run: cat usdc-token-fingerprints.jsonl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: usdc-token-fingerprints
+          path: usdc-token-fingerprints.jsonl

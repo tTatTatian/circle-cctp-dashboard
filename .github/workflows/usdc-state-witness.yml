@@ -1,0 +1,31 @@
+name: USDC historical state witnesses
+on:
+  push:
+    paths:
+      - scripts/usdc-state-witness.ts
+      - .github/workflows/usdc-state-witness.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  witness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - name: Probe historical account and storage witnesses
+        run: |
+          set -o pipefail
+          npx --no-install tsx scripts/usdc-state-witness.ts | tee usdc-state-witness.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: usdc-state-witness
+          path: usdc-state-witness.jsonl
+          if-no-files-found: ignore

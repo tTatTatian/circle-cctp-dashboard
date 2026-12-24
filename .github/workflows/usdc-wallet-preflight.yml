@@ -1,0 +1,32 @@
+name: USDC wallet read-only preflight
+on:
+  workflow_dispatch:
+    inputs:
+      wallet:
+        description: Public EVM address only (visible in workflow evidence)
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - name: Inspect Base and Ethereum wallet state without signing
+        env:
+          CCTP_PREFLIGHT_WALLET: ${{ inputs.wallet }}
+        run: |
+          ./node_modules/.bin/tsx scripts/mainnet-v2-preflight.ts > wallet-preflight.json
+          cat wallet-preflight.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wallet-preflight-evidence
+          path: wallet-preflight.json
+          if-no-files-found: error

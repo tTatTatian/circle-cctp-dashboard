@@ -1,6 +1,6 @@
 import {hasBurnReservation,recoverReservedTestnetBurn} from './protocol/testnetBurnRecovery';
 import {hasTestnetMintAttempt} from './protocol/testnetMintAttempt';
-import {inspectRecordedMainnetUsdc} from './protocol/mainnetUsdcHistory';
+import {inspectRecordedMainnetUsdc,authorizeRecordedMainnetInspection} from './protocol/mainnetUsdcHistory';
 import {baseSepolia} from 'viem/chains';
 import {withRecoveryLock} from './protocol/recoveryLock';
 import {reconcileTestnetMint} from './protocol/testnetReconciliation';
@@ -65,8 +65,22 @@ function MissingBurnStatus({id,refreshVersion}:{id:string;refreshVersion:number}
 }
 function MainnetUsdcStatus({id}:{id:string}){
  const [busy,setBusy]=useState(false),[status,setStatus]=useState('');
- async function inspect(){if(busy)return;setBusy(true);try{setStatus(await inspectRecordedMainnetUsdc(id));}catch(e){setStatus('Read-only inspection: '+(e instanceof Error?e.message.split('\n')[0]:String(e)));}finally{setBusy(false);}}
- return <div><button disabled={busy} onClick={inspect}>{busy?'Inspecting public RPCs…':'Inspect USDC evidence'}</button>{status&&<p role="status">{status}</p>}</div>;
+ const running=useRef(false);
+ async function inspect(signed=false){
+ if(running.current)return;running.current=true;setBusy(true);
+ try{
+ let authorization:Awaited<ReturnType<typeof authorizeRecordedMainnetInspection>>|undefined;
+ if(signed){
+ const provider=(window as Window & {ethereum?:EIP1193Provider}).ethereum;
+ if(!provider)throw Error('Open in the original wallet browser');
+ setStatus('Review the inspection-only message in your wallet. No transaction or spending approval.');
+ authorization=await authorizeRecordedMainnetInspection(id,provider);
+ }
+ setStatus(await inspectRecordedMainnetUsdc(id,authorization));
+ }catch(e){setStatus('Read-only inspection: '+(e instanceof Error?e.message.split('\n')[0]:String(e)));}
+ finally{running.current=false;setBusy(false);}
+ }
+ return <div><button disabled={busy} onClick={()=>void inspect()}>{busy?'Inspecting…':'Inspect USDC evidence'}</button><button disabled={busy} onClick={()=>void inspect(true)}>Sign and inspect original transfer</button><small>Optional wallet signature for inspection only. No gas, new burn or mint submission.</small>{status&&<p role="status">{status}</p>}</div>;
 }
 export function TransferHistory(){
  const [refreshVersion,setRefreshVersion]=useState(0);

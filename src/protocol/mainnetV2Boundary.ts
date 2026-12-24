@@ -1,5 +1,6 @@
+import {classifyMainnetMintAttempt} from './mainnetMintAttempt';
 import {pacedFetch} from './cctpxDestinationRpc';
-import {createPublicClient,http,parseAbi,getAddress,decodeFunctionResult,type Hex,type EIP1193Provider} from 'viem';
+import {createPublicClient,http,parseAbi,getAddress,serializeTransaction,decodeFunctionResult,type Hex,type EIP1193Provider} from 'viem';
 import {createReviewedV2SubmissionBoundary,type V2SubmissionHooks,type ReviewedV2Tx} from './testnetSubmissionBoundary';
 import {documentedUsdcNetwork} from './usdcEvmNetworks';
 import {mainnetDirectBurnPlan,inspectMainnetV2Route} from './mainnetV2Preflight';
@@ -37,7 +38,7 @@ export function mainnetV2JournalHooks(storage:JournalStorage,id:string,route:Exe
    if(maxFee>review.maxFee)throw Error('Fee cap exceeded');
    const preflight=await inspectMainnetV2Route(route.source,route.destination,review.amount,review.wallet);
    const speed=preflight.results.find(r=>r.speed===route.speed);
-   if(!speed||'unavailable' in speed||speed.maxFee>maxFee||!('reads' in speed)||!speed.reads?.every(x=>'gas' in x&&typeof x.gas==='bigint'&&x.gas>0n))throw Error('Current exact burn simulation, fee or balance unavailable');
+   if(!speed||'unavailable' in speed||speed.maxFee>maxFee||!('gasAffordable' in speed)||speed.gasAffordable!==true||!('reads' in speed)||!speed.reads?.every(x=>'gas' in x&&typeof x.gas==='bigint'&&x.gas>0n))throw Error('Current exact burn simulation, fee, balance or total gas affordability unavailable');
    const peers=clients(src.domain);
    const blocks=await Promise.all(peers.map(async c=>{if(await c.getChainId()!==src.chainId)throw Error('Source RPC mismatch');return c.getBlock({blockTag:'finalized'});}));
    const anchor=blocks[0].number<blocks[1].number?blocks[0].number:blocks[1].number;
@@ -65,7 +66,7 @@ export function mainnetV2JournalHooks(storage:JournalStorage,id:string,route:Exe
    if(!record.sourceTx||!eq(record.sourceTx,sourceHash)||record.destinationTx||!reservation||reservation.intent!==intent)throw Error('Original source reservation or hash unavailable');
    const sourceProofs=await Promise.all(clients(src.domain).map(async c=>{
     const [original,receipt,anchor]=await Promise.all([c.getTransaction({hash:sourceHash}),c.getTransactionReceipt({hash:sourceHash}),c.getBlock({blockNumber:BigInt(reservation.anchor)})]);
-    if(!eq(original.hash,sourceHash)||original.blockNumber!==receipt.blockNumber||original.blockHash!==receipt.blockHash||receipt.blockNumber<=BigInt(reservation.anchor)||!eq(anchor.hash,reservation.anchorHash)||!eq(original.input,reservation.data)||original.value!==0n)throw Error('Source reservation mismatch');
+    if(!eq(original.hash,sourceHash)||original.blockNumber!==receipt.blockNumber||original.blockHash!==receipt.blockHash||receipt.blockNumber<=BigInt(reservation.anchor)||!eq(anchor.hash,reservation.anchorHash)||!eq(original.input,reservation.data)||original.value!==0n||!Number.isSafeInteger(reservation.nonce)||original.nonce!==reservation.nonce||!eq(original.from,reservation.wallet)||!original.to||!eq(original.to,reservation.target))throw Error('Source reservation mismatch');
     const bound=bindDirectUsdcIntent(original,message,expected);
     if(bound.maxFee>review.maxFee||!eq(bound.nonce,nonce))throw Error('Attested fee or nonce differs');
     const proof=await inspectCanonicalSourceMessage(c,{chainId:src.chainId,hash:sourceHash,transmitter:src.messageTransmitter,attestedMessage:message});
@@ -76,19 +77,39 @@ export function mainnetV2JournalHooks(storage:JournalStorage,id:string,route:Exe
    const destProofs=await Promise.all(clients(dst.domain).map(async c=>{
     const config=await inspectAttesters(c,dst.messageTransmitter,dst.chainId);
     const signatures=await verifyAttesterSignatures(message,attestation,config.enabled,config.threshold);
-    if(await c.readContract({address:dst.messageTransmitter,abi:nonceAbi,functionName:'usedNonces',args:[nonce as Hex]})!==0n)throw Error('Nonce already consumed');
+    if(await c.getChainId()!==dst.chainId)throw Error('Destination RPC mismatch');
+    const finalized=await c.getBlock({blockTag:'finalized'});
+    const [finalizedNonce,latestNonce,pendingNonce]=await Promise.all([
+     c.readContract({address:dst.messageTransmitter,abi:nonceAbi,functionName:'usedNonces',args:[nonce as Hex],blockNumber:finalized.number}),
+     c.readContract({address:dst.messageTransmitter,abi:nonceAbi,functionName:'usedNonces',args:[nonce as Hex],blockTag:'latest'}),
+     c.readContract({address:dst.messageTransmitter,abi:nonceAbi,functionName:'usedNonces',args:[nonce as Hex],blockTag:'pending'})
+    ]);
+    if(finalizedNonce!==0n||latestNonce!==0n||pendingNonce!==0n||(await c.getBlock({blockNumber:finalized.number})).hash!==finalized.hash)throw Error('Destination nonce consumed or canonical evidence changed');
     const result=await c.call({account:getAddress(tx.from),to:getAddress(tx.to),data:tx.input,value:0n});
     if(!result.data||decodeFunctionResult({abi:nonceAbi,functionName:'receiveMessage',data:result.data})!==true)throw Error('Destination mint simulation failed');
+    const account=getAddress(tx.from),target=getAddress(tx.to);
+    const [gas,fees,balance]=await Promise.all([c.estimateGas({account,to:target,data:tx.input,value:0n}),c.estimateFeesPerGas(),c.getBalance({address:account})]);
+    if(gas<=0n||fees.maxFeePerGas===undefined||fees.maxFeePerGas<=0n)throw Error('Destination gas estimate unavailable');
+    let total=gas*fees.maxFeePerGas;
+    if(dst.domain===6){
+     const nonce=await c.getTransactionCount({address:account,blockTag:'pending'});
+     const envelope=serializeTransaction({type:'eip1559',chainId:dst.chainId,nonce,to:target,data:tx.input,value:0n,gas,maxFeePerGas:fees.maxFeePerGas,maxPriorityFeePerGas:fees.maxPriorityFeePerGas??0n});
+     const oracle={address:'0x420000000000000000000000000000000000000F',abi:parseAbi(['function getL1Fee(bytes) view returns (uint256)','function getOperatorFee(uint256) view returns (uint256)'])} as const;
+     const [l1,operator]=await Promise.all([c.readContract({...oracle,functionName:'getL1Fee',args:[envelope]}),c.readContract({...oracle,functionName:'getOperatorFee',args:[gas]})]);total+=l1+operator;
+    }
+    if(balance<total)throw Error('Destination wallet cannot afford estimated total gas');
     return {threshold:config.threshold,enabled:[...config.enabled].sort(),signatures};
    }));
    if(JSON.stringify(destProofs[0])!==JSON.stringify(destProofs[1])||snapshot()!==intent||storage.getItem(key(id))!==raw||JSON.stringify(assertOutstanding())!==JSON.stringify(record))throw Error('Mint proof or journal observations changed');
   },
   reserveMint:nonce=>{
    const r=assertOutstanding(),k='circle-mainnet-mint-attempt:'+id;
-   if(!r.sourceTx||r.destinationTx||storage.getItem(k)!==null||!/^0x[0-9a-f]{64}$/i.test(nonce))throw Error('Destination request already reserved or invalid');
-   const raw=JSON.stringify({state:'reserved',nonce,attempt:crypto.randomUUID()});
+   const classification=classifyMainnetMintAttempt(storage.getItem(k),nonce);
+   if(!r.sourceTx||r.destinationTx||classification!=='absent')throw Error(classification==='rejected'?'Explicit rejection recorded; authenticated recovery authorization required':'Destination request already reserved or invalid');
+   const attempt=crypto.randomUUID();
+   const raw=JSON.stringify({state:'reserved',nonce:nonce.toLowerCase(),attempt,startedAt:Date.now()});
    storage.setItem(k,raw);
-   return ()=>{if(storage.getItem(k)!==raw)throw Error('Mint reservation changed');storage.setItem(k,JSON.stringify({state:'rejected',nonce}));};
+   return ()=>{if(storage.getItem(k)!==raw)throw Error('Mint reservation changed');storage.setItem(k,JSON.stringify({state:'rejected',nonce:nonce.toLowerCase(),attempt,rejectedAt:Date.now()}));};
   },
   record:(side,hash)=>{journal.recordHash(id,side,hash);}
  };
