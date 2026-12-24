@@ -4,7 +4,7 @@ const fixtures=[{domain:0,hash:'0x9ce7cf636fa948d58b47f72b914f872c94e6e8bc153f68
 async function main(){
  for(const f of fixtures){
  const network=documentedUsdcNetwork(f.domain);
- for(const url of network.urls){
+ for(const url of [...network.urls,...(f.domain===0?['https://eth.llamarpc.com','https://rpc.ankr.com/eth','https://ethereum.public.blockpi.network/v1/rpc/public']:['https://base.gateway.tenderly.co','https://base.public.blockpi.network/v1/rpc/public'])]){
  const client=createPublicClient({transport:http(url,{timeout:20000,retryCount:0})});
  try{
  if(await client.getChainId()!==network.chainId)throw Error('Wrong chain');
