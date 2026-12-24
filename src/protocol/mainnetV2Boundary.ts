@@ -65,7 +65,7 @@ export function mainnetV2JournalHooks(storage:JournalStorage,id:string,route:Exe
    if(!record.sourceTx||!eq(record.sourceTx,sourceHash)||record.destinationTx||!reservation||reservation.intent!==intent)throw Error('Original source reservation or hash unavailable');
    const sourceProofs=await Promise.all(clients(src.domain).map(async c=>{
     const [original,receipt,anchor]=await Promise.all([c.getTransaction({hash:sourceHash}),c.getTransactionReceipt({hash:sourceHash}),c.getBlock({blockNumber:BigInt(reservation.anchor)})]);
-    if(!eq(original.hash,sourceHash)||original.blockNumber!==receipt.blockNumber||original.blockHash!==receipt.blockHash||receipt.blockNumber<=BigInt(reservation.anchor)||!eq(anchor.hash,reservation.anchorHash)||!eq(original.input,reservation.data)||original.value!==0n)throw Error('Source reservation mismatch');
+    if(!eq(original.hash,sourceHash)||original.blockNumber!==receipt.blockNumber||original.blockHash!==receipt.blockHash||receipt.blockNumber<=BigInt(reservation.anchor)||!eq(anchor.hash,reservation.anchorHash)||!eq(original.input,reservation.data)||original.value!==0n||!Number.isSafeInteger(reservation.nonce)||original.nonce!==reservation.nonce||!eq(original.from,reservation.wallet)||!original.to||!eq(original.to,reservation.target))throw Error('Source reservation mismatch');
     const bound=bindDirectUsdcIntent(original,message,expected);
     if(bound.maxFee>review.maxFee||!eq(bound.nonce,nonce))throw Error('Attested fee or nonce differs');
     const proof=await inspectCanonicalSourceMessage(c,{chainId:src.chainId,hash:sourceHash,transmitter:src.messageTransmitter,attestedMessage:message});
