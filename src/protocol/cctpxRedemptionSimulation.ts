@@ -1,4 +1,4 @@
-import {getAddress,parseAbi,type Hex} from 'viem';
+import {getAddress,parseAbi,encodeFunctionData,type Hex} from 'viem';
 import {destinationReceiptClients} from './cctpxDestinationRpc';
 import {inspectCctpxForwardEvidence} from './cctpxForwardEvidence';
 import {lookupCctpxAttestation} from './cctpxAttestationLookup';
@@ -20,6 +20,6 @@ export async function simulateImportedEurcRedemption(intent:EurcIntent,sourceTx:
  if(result.result!==true)throw Error('Destination simulation did not return success');
  return {sourceBlock:evidence.original.blockHash,nonce:evidence.attestation.nonce,transmitter,success:true};
  }));
- return {...requireAgreement(observations),executionAuthorized:false as const};
+ return {...requireAgreement(observations),calldata:encodeFunctionData({abi,functionName:'receiveMessage',args:[attested.message,attested.attestation]}),executionAuthorized:false as const};
 }
 // Simulation is not proof of token delivery and never authorizes signing.
