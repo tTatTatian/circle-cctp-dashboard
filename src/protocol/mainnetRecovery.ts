@@ -86,6 +86,12 @@ export async function inspectMainnetTransfer(id:string,input:Input,authorization
  transactionPrestateVerified:false,
  tokenIdentityVerified:tokenIdentities?.every(x=>x.identityVerified)===true,intentAuthenticated:authorizationEvidence?.inspectionOnly===true,exactDeliveryVerified:deliveryTransactions!==null&&tokenIdentities?.every(x=>x.identityVerified)===true
  });
+ // Recheck canonical anchors after all asynchronous evidence collection.
+ const anchors=await Promise.all([
+ ...sources.map(client=>client.getBlock({blockNumber:evidence.source.blockNumber})),
+ ...destinations.map(client=>client.getBlock({blockNumber:identityBlock}))
+ ]);
+ if(!anchors[0].hash||anchors[0].hash!==tx.blockHash||anchors[1].hash!==tx.blockHash||anchors[2].hash!==identities[0].blockHash||anchors[3].hash!==identities[1].blockHash)throw Error('Recovery canonical anchors changed during inspection');
  const current=journal.list().find(r=>r.id===id);
  if(window.localStorage.getItem('circle-mainnet-intent:'+id)!==raw||JSON.stringify(current)!==JSON.stringify(record))throw Error('Recovery intent or journal changed during inspection');
  if(evidence.status==='unused-finalized-nonce'&&!record.destinationTx&&evidence.source.finalityVerified){
