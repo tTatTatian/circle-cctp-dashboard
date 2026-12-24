@@ -1,6 +1,8 @@
+import {documentedUsdcNetwork} from './usdcEvmNetworks';
+import {pacedFetch} from './cctpxDestinationRpc';
 import {selectRoute} from './routing';
 import {validateRecoveryMint} from './mainnetRecoverySubmission';
-import {getAddress,encodeFunctionData,parseAbi,type Hex} from 'viem';
+import {getAddress,encodeFunctionData,parseAbi,createPublicClient,http,type Hex} from 'viem';
 import {TransferJournal} from './journal';
 import {withRecoveryLock} from './recoveryLock';
 import {inspectRecovery} from './recoveryPipeline';
@@ -26,7 +28,14 @@ export async function inspectMainnetTransfer(id:string,input:Input){
  const receipt=await input.source.getTransactionReceipt({hash:record.sourceTx as Hex});
  if(receipt.blockHash!==tx.blockHash||receipt.blockNumber!==tx.blockNumber||receipt.transactionHash.toLowerCase()!==record.sourceTx.toLowerCase())throw new Error('Source transaction and receipt mismatch');
  bindDirectUsdcIntent(tx,input.message,{...input.expected,wallet:review.wallet,sourceMessenger:documentedMainnetContracts(route.source).tokenMessenger,destinationMessenger:documentedMainnetContracts(route.destination).tokenMessenger,speed:route.speed});
- const evidence=await inspectRecovery(input);
+ const src=documentedUsdcNetwork(route.source),dst=documentedUsdcNetwork(route.destination);
+ const peers=(n:typeof src)=>[...new Map(n.urls.map(url=>[new URL(url).hostname,url])).values()].slice(0,2).map(url=>createPublicClient({transport:http(url,{timeout:60000,retryCount:0,fetchFn:pacedFetch(url)})}));
+ const sources=peers(src),destinations=peers(dst);
+ if(sources.length!==2||destinations.length!==2)throw Error('Independent recovery RPCs unavailable');
+ const observations=await Promise.all(sources.map((source,i)=>inspectRecovery({...input,source,destination:destinations[i]})));
+ const evidence=observations[0];
+ const comparable=(e:typeof evidence)=>JSON.stringify({status:e.status,source:e.source,assessment:e.assessment,consumed:e.nonce.consumed,...('binding' in e?{binding:e.binding,mint:e.mint}:{})},(_,v)=>typeof v==='bigint'?v.toString():v);
+ if(comparable(evidence)!==comparable(observations[1]))throw Error('Independent recovery evidence disagrees');
  const current=journal.list().find(r=>r.id===id);
  if(window.localStorage.getItem('circle-mainnet-intent:'+id)!==raw||JSON.stringify(current)!==JSON.stringify(record))throw Error('Recovery intent or journal changed during inspection');
  if(evidence.status==='unused-finalized-nonce'&&!record.destinationTx&&evidence.source.finalityVerified){
