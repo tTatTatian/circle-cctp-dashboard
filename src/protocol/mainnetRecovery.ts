@@ -1,3 +1,4 @@
+import {selectRoute} from './routing';
 import {getAddress,type Hex} from 'viem';
 import {TransferJournal} from './journal';
 import {withRecoveryLock} from './recoveryLock';
@@ -18,6 +19,7 @@ export async function inspectMainnetTransfer(id:string,input:Input){
  if(route.asset!=='USDC'||route.protocol!=='CCTP_V2'||route.source!==input.expected.sourceDomain||route.destination!==input.expected.destinationDomain||validateStablecoinAmount(review.amount)!==input.expected.amount||getAddress(review.recipient)!==getAddress(input.expected.recipient))throw new Error('Intent mismatch');
  if(record.sourceTx.toLowerCase()!==input.sourceHash.toLowerCase()||record.destinationTx&&record.destinationTx.toLowerCase()!==input.destinationHash?.toLowerCase())throw new Error('Journal hash mismatch');
  validateRecoveryRoute(input);
+ if(route.speed==='FAST'&&!selectRoute('USDC',route.source,route.destination).fast)throw Error('Fast transfer is not documented for source network');
  const tx=await input.source.getTransaction({hash:record.sourceTx as Hex});
  if(tx.hash.toLowerCase()!==record.sourceTx.toLowerCase()||!tx.blockHash||tx.blockNumber===null)throw new Error('Source transaction identity mismatch');
  const receipt=await input.source.getTransactionReceipt({hash:record.sourceTx as Hex});

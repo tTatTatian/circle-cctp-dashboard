@@ -210,5 +210,12 @@ jobs:
           name: usdc-fee-coverage
           path: usdc-fee-coverage.json
           if-no-files-found: warn
+      - name: Read-only native USDC and V2 contract candidate evidence
+        run: timeout 120s ./node_modules/.bin/tsx scripts/probeUsdcNetworkIdentity.ts || echo 'Public network observation unavailable; no execution authorization'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: usdc-evm-network-evidence
+          path: usdc-evm-network-evidence.json
+          if-no-files-found: warn
       - run: npm test
       - run: npm run build

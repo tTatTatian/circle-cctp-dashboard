@@ -1,12 +1,12 @@
-import {createPublicClient,http,fallback,getAddress,type Hex} from 'viem';
-import {base,mainnet} from 'viem/chains';
+import {createPublicClient,http,fallback,getAddress,parseAbiItem,type Hex} from 'viem';
+import {documentedUsdcNetwork} from './usdcEvmNetworks';
+import {scanNonceReceipt} from './nonceReceiptScan';
 import {TransferJournal} from './journal';
 import {validateStablecoinAmount} from './bridgeKit';
-import {documentedMainnetContracts} from './trustedContracts';
 import {inspectMainnetTransfer} from './mainnetRecovery';
-const networks={0:{chain:mainnet,token:'0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',urls:['https://ethereum-rpc.publicnode.com','https://eth.drpc.org']},6:{chain:base,token:'0x833589fcd6edb6e08f4c7c32d4f71b54bda02913',urls:['https://base-rpc.publicnode.com','https://base.drpc.org']}} as const;
 const hash=(x:unknown):x is Hex=>typeof x==='string'&&/^0x[0-9a-fA-F]{64}$/.test(x);
-function network(domain:unknown){if(domain!==0&&domain!==6)throw new Error('Direct USDC evidence is currently limited to Ethereum and Base');const n=networks[domain];return {domain,chainId:n.chain.id,token:getAddress(n.token),client:createPublicClient({transport:fallback(n.urls.map(url=>http(url,{timeout:10000,retryCount:0})),{retryCount:0})}),transmitter:documentedMainnetContracts(domain).messageTransmitter};}
+function network(domain:unknown){const n=documentedUsdcNetwork(domain);return {...n,client:createPublicClient({transport:fallback(n.urls.map(url=>http(url,{timeout:10000,retryCount:0})),{retryCount:0})}),transmitter:n.messageTransmitter};}
+const received=parseAbiItem('event MessageReceived(address indexed caller,uint32 sourceDomain,bytes32 indexed nonce,bytes32 sender,uint32 indexed finalityThresholdExecuted,bytes messageBody)');
 export async function inspectRecordedMainnetUsdc(id:string){
  const storage=window.localStorage;
  const record=new TransferJournal(storage,'mainnet').list().find(r=>r.id===id);
@@ -24,6 +24,20 @@ export async function inspectRecordedMainnetUsdc(id:string){
  const item=data.messages[0];
  if(!item||item.status!=='complete')return 'Awaiting Circle attestation — no retry authorized';
  if(typeof item.message!=='string'||!/^0x[0-9a-fA-F]{752}$/.test(item.message)||typeof item.attestation!=='string'||!/^0x(?:[0-9a-fA-F]{2})+$/.test(item.attestation))throw Error('Malformed or unsupported direct USDC message');
- const evidence=await inspectMainnetTransfer(id,{source:source.client,destination:destination.client,sourceChainId:source.chainId,destinationChainId:destination.chainId,sourceTransmitter:source.transmitter,destinationTransmitter:destination.transmitter,sourceHash:record.sourceTx,destinationHash:record.destinationTx,destinationToken:destination.token,message:item.message as Hex,attestation:item.attestation as Hex,expected:{sourceDomain:source.domain,destinationDomain:destination.domain,burnToken:source.token,amount:validateStablecoinAmount(intent.review.amount),recipient:getAddress(intent.review.recipient)}});
+ const input:Parameters<typeof inspectMainnetTransfer>[1]={source:source.client,destination:destination.client,sourceChainId:source.chainId,destinationChainId:destination.chainId,sourceTransmitter:source.transmitter,destinationTransmitter:destination.transmitter,sourceHash:record.sourceTx,destinationHash:record.destinationTx,destinationToken:destination.token,message:item.message as Hex,attestation:item.attestation as Hex,expected:{sourceDomain:source.domain,destinationDomain:destination.domain,burnToken:source.token,amount:validateStablecoinAmount(intent.review.amount),recipient:getAddress(intent.review.recipient)}};
+ let evidence=await inspectMainnetTransfer(id,input);
+ if(evidence.status==='destination-evidence-required'&&!record.destinationTx){
+  const block=await source.client.getBlock({blockNumber:evidence.source.blockNumber});
+  const finalized=await destination.client.getBlock({blockTag:'finalized'});
+  const latest=await destination.client.getBlockNumber();
+  const nonce=evidence.assessment.nonce as Hex;
+  const scanned=await scanNonceReceipt(storage,id,[source.chainId,destination.chainId,record.sourceTx.toLowerCase(),block.hash,nonce.toLowerCase()].join(':'),block.timestamp,{latest,finalized:finalized.number},{
+   block:async n=>{const b=await destination.client.getBlock({blockNumber:n});return {number:b.number,hash:b.hash,timestamp:b.timestamp};},
+   logs:(fromBlock,toBlock)=>destination.client.getLogs({address:destination.transmitter,event:received,args:{nonce},fromBlock,toBlock,strict:true})
+  },'mainnet');
+  if(!scanned.hash)return 'Nonce consumed — searching bounded receipt ranges (next block '+scanned.nextBlock+')';
+  evidence=await inspectMainnetTransfer(id,{...input,destinationHash:scanned.hash});
+  return 'Discovered destination candidate '+scanned.hash+' — '+evidence.status+'; not recorded or settled without authenticated evidence';
+ }
  return evidence.status==='candidate-settlement-evidence'?'Candidate finalized delivery — historical contract/attester authentication still required':evidence.status==='candidate-delivery-evidence'?'Candidate delivery — finality or authentication pending':evidence.status==='destination-evidence-required'?'Nonce consumed — destination receipt required':'Candidate unused nonce — retry remains disabled';
 }
