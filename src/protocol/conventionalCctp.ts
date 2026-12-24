@@ -381,3 +381,15 @@ export async function cancelConventional(id:string){
  }));
  return {candidates:results.flatMap(r=>r.status==='fulfilled'?r.value:[]),incomplete:results.some(r=>r.status==='rejected')};
  }
+
+ // Read-only status inspection; never authorizes a mint or marks a consumed nonce settled.
+ export async function inspectConventionalRedemption(id:string){
+ const r=conventionalRecords().find(x=>x.id===id);
+ if(!r||!r.sourceHash||r.pending)throw Error('No safely inspectable source burn');
+ const {proof}=r.mintHash?await recordedMint(r):await attested(r);
+ const dst=documentedUsdcNetwork(r.destination);
+ const used=requireAgreement(await independentRead(r.destination,'redemption status',c=>c.readContract({address:dst.messageTransmitter,abi:receiveAbi,functionName:'usedNonces',args:[proof.nonce as Hex]})));
+ if(used===0n)return 'Attestation verified — nonce unused; redemption not yet confirmed.';
+ if(used===1n)return 'Nonce consumed — destination receipt must be verified before marking completed.';
+ throw Error('Unexpected destination nonce state');
+ }
