@@ -64,7 +64,12 @@ export async function authorizeRecordedMainnetInspection(id:string,provider:EIP1
  const policy={speed:route.speed as 'FAST'|'SLOW',maxFee};
  const expiresAt=Math.floor(Date.now()/1000)+600;
  const message=boundMainnetRecoveryMessage(intent,id,record.sourceTx,expiresAt,policy);
+ const currentAccounts=await provider.request({method:'eth_accounts'});
+ if(!currentAccounts[0]||getAddress(currentAccounts[0])!==wallet)throw Error('Wallet changed before inspection signature');
  const signature=await provider.request({method:'personal_sign',params:[stringToHex(message),wallet]});
+ if(typeof signature!=='string'||!/^0x[0-9a-fA-F]{130}$/.test(signature))throw Error('Invalid EOA inspection signature format');
+ const signedAccounts=await provider.request({method:'eth_accounts'});
+ if(!signedAccounts[0]||getAddress(signedAccounts[0])!==wallet)throw Error('Wallet changed during inspection signature');
  await verifyBoundMainnetRecoveryAuthorization(intent,id,record.sourceTx,expiresAt,policy,signature);
  if(window.localStorage.getItem('circle-mainnet-intent:'+id)!==raw||JSON.stringify(new TransferJournal(window.localStorage,'mainnet').list().find(r=>r.id===id))!==JSON.stringify(record))throw Error('Recovery record changed during signing');
  return {expiresAt,signature};
