@@ -25,7 +25,10 @@ export async function inspectMainnetTransfer(id:string,input:Input){
  const receipt=await input.source.getTransactionReceipt({hash:record.sourceTx as Hex});
  if(receipt.blockHash!==tx.blockHash||receipt.blockNumber!==tx.blockNumber||receipt.transactionHash.toLowerCase()!==record.sourceTx.toLowerCase())throw new Error('Source transaction and receipt mismatch');
  bindDirectUsdcIntent(tx,input.message,{...input.expected,wallet:review.wallet,sourceMessenger:documentedMainnetContracts(route.source).tokenMessenger,destinationMessenger:documentedMainnetContracts(route.destination).tokenMessenger,speed:route.speed});
- return inspectRecovery(input);
+ const evidence=await inspectRecovery(input);
+ const current=journal.list().find(r=>r.id===id);
+ if(window.localStorage.getItem('circle-mainnet-intent:'+id)!==raw||JSON.stringify(current)!==JSON.stringify(record))throw Error('Recovery intent or journal changed during inspection');
+ return evidence;
  });
 }
 // Read-only candidate evidence. Local storage is not authenticated; audited contract
