@@ -62,3 +62,29 @@ export function agreeFixtureObservations<T>(a:T,b:T){
 // Historical fixture evidence is not execution or settlement authorization:
 // observed messenger provenance, token implementation identity and exact
 // transaction-index attester prestate require independent certification.
+
+// A provider's explicit lack of archive access is absence of evidence, not a
+// contradictory observation. Generic invalid parameters still fail closed.
+export function isFixtureRpcUnavailable(reason:string,details:string){
+ return /timeout|timed out|rate limit|\b429\b|\b503\b|fetch failed|network error|missing trie node|historical state (?:unavailable|not available)|pruned|archive (?:node|state) required/i.test(reason+' '+details)||
+  (reason==='Invalid parameters were provided to the RPC method.'&&/^Archive requests require a personal token\. Get one at: https:\/\/www\.allnodes\.com\/publicnode\/?$/i.test(details.trim()));
+}
+
+// Search finalized block timestamps rather than assuming a chain's block
+// production rate. Doubling brackets older timestamps, then lower-bound
+// search finds the first matching block even with repeated timestamps.
+export async function findFinalizedBlockAtOrAfter(head:bigint,target:bigint,readTimestamp:(block:bigint)=>Promise<bigint>){
+ if(head<0n||target<0n||await readTimestamp(head)<target)throw Error('Destination finalized head predates source');
+ let hi=head,lo=head,stride=500n,bracketed=false;
+ for(let i=0;i<24;i++){
+  lo=head>stride?head-stride:0n;
+  if(await readTimestamp(lo)<target){bracketed=true;lo++;break;}
+  hi=lo;
+  if(lo===0n){bracketed=true;break;}
+  stride*=2n;
+ }
+ if(!bracketed)throw Error('Destination timestamp bracket exceeded');
+ for(let i=0;i<40&&lo<hi;i++){const mid=(lo+hi)/2n;if(await readTimestamp(mid)<target)lo=mid+1n;else hi=mid;}
+ if(lo!==hi||await readTimestamp(lo)<target||(lo>0n&&await readTimestamp(lo-1n)>=target))throw Error('Destination timestamp search incomplete or noncanonical');
+ return lo;
+}
