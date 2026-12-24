@@ -54,7 +54,7 @@ function client(url:string,batch:boolean):PublicClient{
  return createPublicClient({transport:http(url,{batch:batch?{batchSize:8,wait:4}:false,timeout:8000,retryCount:0})});
 }
 const extras:Record<number,readonly string[]>={0:['https://eth-mainnet.g.alchemy.com/public'],6:['https://base-mainnet.g.alchemy.com/public'],1:['https://avalanche-c-chain-rpc.publicnode.com','https://avalanche.drpc.org'],2:['https://optimism-rpc.publicnode.com','https://optimism.drpc.org'],3:['https://arbitrum-one-rpc.publicnode.com','https://arbitrum.drpc.org'],7:['https://polygon-bor-rpc.publicnode.com']};
-export async function independentRead<T>(domain:number,purpose:string,read:(client:PublicClient)=>Promise<T>):Promise<[T,T]>{
+export async function independentRead<T>(domain:number,purpose:string,read:(client:PublicClient)=>Promise<T>,deadlineMs=18000):Promise<[T,T]>{
  const n=documentedUsdcNetwork(domain);
  const urls=[...new Map([...n.urls,...(extras[domain]??[])].map(url=>[new URL(url).hostname,url])).values()];
  return firstTwoIndependent(urls.map(url=>({host:new URL(url).hostname,read:async()=>{
@@ -68,5 +68,5 @@ export async function independentRead<T>(domain:number,purpose:string,read:(clie
    if(/batch|invalid JSON|missing response|invalid request|invalid params|method not found|\b400\b|\b413\b/i.test(details))return attempt(false);
    throw e;
   }
- }})),n.chain+' '+purpose);
+ }})),n.chain+' '+purpose,deadlineMs);
 }
