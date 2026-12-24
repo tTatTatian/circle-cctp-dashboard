@@ -374,19 +374,24 @@ export async function discoverConventionalBurns(wallet:Address,lookback=2000){
  const n=documentedUsdcNetwork(source);
  const heads=await independentRead(source,'discovery head',c=>c.getBlockNumber());
  const end=heads.reduce((a,b)=>a<b?a:b);
- const start=end>BigInt(lookback)?end-BigInt(lookback):0n;
+ const requestedStart=end>BigInt(lookback)?end-BigInt(lookback):0n;
+ const cacheKey='circle-discovery-v1:'+getAddress(wallet).toLowerCase()+':'+source+':'+n.token.toLowerCase();
+ let checkpoint:{from:bigint;to:bigint}|undefined;
+ try{const stored=JSON.parse(localStorage.getItem(cacheKey)??'null');const bounds=stored?.lastScan;if(Array.isArray(stored?.hashes)&&stored.hashes.every(isHash)&&/^\d+$/.test(bounds?.from)&&/^\d+$/.test(bounds?.to)){const from=BigInt(bounds.from),to=BigInt(bounds.to);if(from<=to&&to<=end&&from<=requestedStart&&to>=requestedStart)checkpoint={from,to};}}catch{/* Full requested scan on invalid cache. */}
+ const overlap=128n;
+ const resume=checkpoint&&checkpoint.to>overlap?checkpoint.to-overlap:0n;
+ const start=resume>requestedStart?resume:requestedStart;
  const observations=await independentRead(source,'recent wallet burns',async c=>{
  const logs=[];
  for(let from=start;from<=end;from+=2000n){const to=from+1999n<end?from+1999n:end;logs.push(...await c.getLogs({address:n.tokenMessenger,event:burnDiscoveryAbi[0],args:{burnToken:n.token,depositor:getAddress(wallet)},fromBlock:from,toBlock:to,strict:true}));}
  return [...new Set(logs.map(l=>l.transactionHash).filter(isHash))].sort();
  });
  const fresh=requireAgreement(observations);
- const cacheKey='circle-discovery-v1:'+getAddress(wallet).toLowerCase()+':'+source+':'+n.token.toLowerCase();
  // Cached hashes are discovery hints only; import still verifies canonical evidence.
  let previous:Hex[]=[];
  try{const stored=JSON.parse(localStorage.getItem(cacheKey)??'null');if(Array.isArray(stored?.hashes))previous=stored.hashes.filter(isHash).slice(0,10000);}catch{/* Unavailable cache does not prevent discovery. */}
  const hashes=[...new Set([...fresh,...previous])].slice(0,10000);
- try{localStorage.setItem(cacheKey,JSON.stringify({hashes,lastScan:{from:String(start),to:String(end)},updatedAt:Date.now()}));}catch{/* Storage failure does not authorize execution. */}
+ try{localStorage.setItem(cacheKey,JSON.stringify({hashes,lastScan:{from:String(checkpoint?.from??start),to:String(end)},updatedAt:Date.now()}));}catch{/* Storage failure does not authorize execution. */}
  return hashes.map(hash=>({source,hash}));
  }));
  return {candidates:results.flatMap(r=>r.status==='fulfilled'?r.value:[]),incomplete:results.some(r=>r.status==='rejected')};
