@@ -10,6 +10,7 @@ const err=(e:unknown)=>e instanceof Error?e.message.split('\n')[0]:String(e);
 const detail=(e:unknown)=>{const d=(e as {details?:unknown})?.details;return (typeof d==='string'?d:'').slice(0,300);};
 // Public transaction hashes observed by stage 5.366 discovery; never a settlement assertion.
 const pinnedEthereumBurns={SLOW:'0x2b14beba4aeac97ed5903b350322bdd37fdb3e67af5b1d963b8f3f8ca48b99ac',FAST:'0x6295d0cac0238d4ef4d80384c70473a14881a17a32f381123ee335224057dd6f'} as const;
+const pinnedBaseFastBurn='0xc39a17a240141a0f5ef498dce78ff442f78c8ac5eedafa7a4462ab549befedab' as const;
 const pinnedBaseStandardBurn='0x824c928d09eabbab00bafd70e4d55d50674ab3c287f17c6a24b6482ae75d1595' as const;
 function peers(domain:number){
  const n=documentedUsdcNetwork(domain);
@@ -35,6 +36,21 @@ async function observe<T>(domain:number,clients:PublicClient[],inspect:(p:Public
  const first=good[0];for(const other of good.slice(1))agreeFixtureObservations(first,other);
  return {evidence:first,unavailable:failures};
 }
+// Read-only call-trace diagnostics; never used as execution authorization.
+async function inspectWrappedCalls(peer:PublicClient,hash:Hex,source:number,destination:number){
+ const raw=await peer.request({method:'debug_traceTransaction',params:[hash,{tracer:'callTracer',timeout:'15s'}]} as never) as unknown;
+ const stack:unknown[]=[raw];let visited=0;const candidates:unknown[]=[];
+ while(stack.length){
+  const item=stack.pop();if(!item||typeof item!=='object'||++visited>4096)throw Error('Invalid or oversized call trace');
+  const f=item as {type?:string;from?:string;to?:string;input?:Hex;value?:string;error?:string;calls?:unknown[]};
+  if(f.error)continue;
+  if(f.type==='CALL'&&f.to?.toLowerCase()===documentedUsdcNetwork(source).tokenMessenger.toLowerCase()&&f.from&&hex(f.input)){
+   try{directUsdcFixtureIntent({from:f.from,to:f.to,input:f.input,value:BigInt(f.value??'0x0')},source,destination,'FAST');candidates.push({from:f.from,to:f.to,input:f.input});}catch{}
+  }
+  if(Array.isArray(f.calls))stack.push(...f.calls);
+ }
+ return {visited,candidates,authorization:false};
+}
 async function attest(source:number,hash:Hex){
  const url=new URL('https://iris-api.circle.com/v2/messages/'+source);url.searchParams.set('transactionHash',hash);
  const r=await fetch(url,{signal:AbortSignal.timeout(10000),cache:'no-store',redirect:'error'});
@@ -52,15 +68,15 @@ async function fixture(source:number,destination:number,speed:'SLOW'|'FAST'){
  let attempts=0,last='No matching direct finalized burn';
  const directFailures:Array<{sourceHash:Hex;destinationHash?:Hex;stage:string;reason:string;sourceVerified?:boolean;sourceUnavailable?:string[]}>=[];
  const rejectedCalldata:Record<string,number>=Object.create(null);
- const wrappedCandidates:Array<{hash:Hex;to:string|null;selector:string;reason:string}>=[];
+ const wrappedCandidates:Array<{hash:Hex;to:string|null;selector:string;reason:string;internalCalls?:unknown}>=[];
  // Bounded contiguous half-hour samples for the reverse route; retain older probes.
  const windowHours=source===6?[...Array.from({length:24},(_,i)=>1+i/2),16,24,36,48]:[1,1.5,2,4,8,24];
  const blocked=(reason:string)=>({source,destination,speed,blocked:reason,counts,windowHours,directFailures,rejectedCalldata,wrappedCandidates,executionAuthorized:false as const});
  const counts={windows:0,events:0,routeEvents:0,wrappedOrDifferentCalldata:0,directCandidates:0};
  const seen=new Set<Hex>();
- for(let window=source===0&&destination===6||source===6&&destination===0&&speed==='SLOW'?-1:0;window<windowHours.length;window++){
+ for(let window=source===0&&destination===6||source===6&&destination===0?-1:0;window<windowHours.length;window++){
   let hashes:Hex[];
-  if(window===-1)hashes=[source===0?pinnedEthereumBurns[speed]:pinnedBaseStandardBurn];
+  if(window===-1)hashes=[source===0?pinnedEthereumBurns[speed]:speed==='FAST'?pinnedBaseFastBurn:pinnedBaseStandardBurn];
   else{
   const toBlock=end-BigInt((windowHours[window]-1)*2)*span,fromBlock=toBlock-span+1n;
   const logs=await ss[0].getLogs({address:src.tokenMessenger,event:deposited,args:{burnToken:src.token,minFinalityThreshold:speed==='FAST'?1000:2000},fromBlock,toBlock,strict:true});
@@ -76,7 +92,7 @@ async function fixture(source:number,destination:number,speed:'SLOW'|'FAST'){
    let destinationHash:Hex|undefined,stage='source transaction',sourceVerified=false,sourceUnavailable:string[]=[];
    try{
     const tx=await ss[0].getTransaction({hash:sourceHash});
-    try{directUsdcFixtureIntent(tx,source,destination,speed);}catch(e){counts.wrappedOrDifferentCalldata++;const reason=err(e);rejectedCalldata[reason]=(rejectedCalldata[reason]??0)+1;if(wrappedCandidates.length<96)wrappedCandidates.push({hash:sourceHash,to:tx.to,selector:tx.input.slice(0,10),reason});continue;}
+    try{directUsdcFixtureIntent(tx,source,destination,speed);}catch(e){counts.wrappedOrDifferentCalldata++;const reason=err(e);rejectedCalldata[reason]=(rejectedCalldata[reason]??0)+1;if(wrappedCandidates.length<96)wrappedCandidates.push({hash:sourceHash,to:tx.to,selector:tx.input.slice(0,10),reason});if(sourceHash===pinnedBaseFastBurn){const internalCalls=await Promise.all(ss.map(async p=>{try{return await inspectWrappedCalls(p,sourceHash,source,destination);}catch(e){return {unavailable:err(e)};}}));Object.assign(wrappedCandidates[wrappedCandidates.length-1],{internalCalls});}continue;}
     counts.directCandidates++;
     stage='Circle attestation';
     const att=await attest(source,sourceHash);
