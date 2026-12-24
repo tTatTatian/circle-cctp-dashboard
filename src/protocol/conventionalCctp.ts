@@ -396,7 +396,13 @@ export async function discoverConventionalBurns(wallet:Address,lookback=2000,bac
  if(backfill){if(!checkpoint)throw Error('Complete a recent scan before historical backfill');if(checkpoint.from===0n)return (JSON.parse(localStorage.getItem(cacheKey)??'null').hashes as Hex[]).map(hash=>({source,hash}));scanEnd=checkpoint.from-1n;start=scanEnd>=1999n?scanEnd-1999n:0n;}
  const observations=await independentRead(source,'recent wallet burns',async c=>{
  const logs=[];
- for(let from=start;from<=scanEnd;from+=2000n){const to=from+1999n<scanEnd?from+1999n:scanEnd;logs.push(...await c.getLogs({address:n.tokenMessenger,event:burnDiscoveryAbi[0],args:{burnToken:n.token,depositor:getAddress(wallet)},fromBlock:from,toBlock:to,strict:true}));}
+ for(let from=start;from<=scanEnd;from+=500n){const to=from+499n<scanEnd?from+499n:scanEnd;
+ const readRange=async(lo:bigint,hi:bigint):Promise<void>=>{
+ try{logs.push(...await c.getLogs({address:n.tokenMessenger,event:burnDiscoveryAbi[0],args:{burnToken:n.token,depositor:getAddress(wallet)},fromBlock:lo,toBlock:hi,strict:true}));}
+ catch(e){if(hi-lo<25n||!/range|limit|too many|timeout|timed out|413|response size/i.test(String(e)))throw e;const mid=(lo+hi)/2n;await readRange(lo,mid);await readRange(mid+1n,hi);}
+ };
+ await readRange(from,to);
+ }
  return [...new Set(logs.map(l=>l.transactionHash).filter(isHash))].sort();
  });
  const fresh=requireAgreement(observations);
