@@ -19,7 +19,7 @@ export function requireCorroboration(observations:readonly Observation[]){
 export function validateEurcSettlementRecord(record:TransferRecord,rawIntent:string|null){
  if(!['submitted','recovery-required','delivered'].includes(record.state)||!record.sourceTx||!record.destinationTx||![record.sourceTx,record.destinationTx].every(h=>/^0x[0-9a-f]{64}$/i.test(h)))throw Error('Both original transaction hashes are required');
  const saved=JSON.parse(rawIntent??'null');
- if(saved?.route?.asset!=='EURC'||saved.route.protocol!=='CCTPX'||![0,6].includes(saved.route.source)||saved.route.destination!==0||saved.route.source===saved.route.destination||!['FAST','SLOW'].includes(saved.route.speed))throw Error('No release-verified EURC settlement route');
+ if(saved?.route?.asset!=='EURC'||saved.route.protocol!=='CCTPX'||![0,6].includes(saved.route.source)||![0,6].includes(saved.route.destination)||saved.route.source===saved.route.destination||!['FAST','SLOW'].includes(saved.route.speed))throw Error('No release-verified EURC settlement route');
  const intent:EurcIntent={wallet:getAddress(saved.review.wallet),recipient:getAddress(saved.review.recipient),amount:saved.review.amount,source:saved.route.source,destination:saved.route.destination};
  if(typeof intent.amount!=='string'||!/^\d+(\.\d{1,6})?$/.test(intent.amount)||!/[1-9]/.test(intent.amount))throw Error('Invalid original amount');
  return {intent,speed:saved.route.speed as 'FAST'|'SLOW',sourceTx:record.sourceTx.toLowerCase() as Hex,destinationTx:record.destinationTx.toLowerCase() as Hex};
@@ -35,7 +35,7 @@ type Peers={chainId:number;clients:readonly PublicClient[]};
 // Alternate operator peers are for isolated historical diagnostics only; never mutate browser storage.
 export async function inspectEurcSettlementWithPeers(record:TransferRecord,rawIntent:string|null,source:Peers,destination:Peers){
  const {intent,speed,sourceTx,destinationTx}=validateEurcSettlementRecord(record,rawIntent);
- if(source.chainId!==8453||destination.chainId!==1||source.clients.length!==2||destination.clients.length!==2||new Set(source.clients).size!==2||new Set(destination.clients).size!==2)throw Error('Two distinct configured peers required on both chains');
+ if(source.chainId!==(intent.source===6?8453:1)||destination.chainId!==(intent.destination===6?8453:1)||source.clients.length!==2||destination.clients.length!==2||new Set(source.clients).size!==2||new Set(destination.clients).size!==2)throw Error('Two distinct configured peers required on both chains');
  const registry=await fetchMainnetEurcRegistry(intent.source,intent.destination);
  const sourceDeployment=registry.deployments.find(d=>d.domainId===intent.source),destinationDeployment=registry.deployments.find(d=>d.domainId===intent.destination);
  if(!sourceDeployment||!destinationDeployment)throw Error('Registry route incomplete');
@@ -56,5 +56,5 @@ export async function inspectEurcSettlementWithPeers(record:TransferRecord,rawIn
   if((await client.getBlock({blockNumber:historical.blockNumber})).hash!==received.blockHash)throw Error('Destination observation changed');
   return {blockHash:received.blockHash,messageHash:keccak256(received.message),proofHash:keccak256(received.attestation)};
  }));
- return {source:requireCorroboration(sources.map(s=>({blockHash:s.blockHash,messageHash:s.messageHash,proofHash:s.sourceCallHash}))),destination:requireCorroboration(observations),sourceTx,destinationTx,route:'Base-to-Ethereum EURC',sourceKind:original.sourceKind,retryAuthorized:false as const};
+ return {source:requireCorroboration(sources.map(s=>({blockHash:s.blockHash,messageHash:s.messageHash,proofHash:s.sourceCallHash}))),destination:requireCorroboration(observations),sourceTx,destinationTx,route:intent.source===6?'Base-to-Ethereum EURC':'Ethereum-to-Base EURC',sourceKind:original.sourceKind,retryAuthorized:false as const};
 }
