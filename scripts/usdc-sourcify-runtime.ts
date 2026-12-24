@@ -1,0 +1,25 @@
+import {keccak256,type Hex} from 'viem';
+const contracts=[
+ [1,'0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48','0xd80d4b7c890cb9d6a4893e6b52bc34b56b25335cb13716e0d1d31383e6b41505'],
+ [1,'0x43506849D7C04F9138D1A2050bbF3A0c054402dd','0xcdfb7d322961af3acae7a8f7ee8b69c205b36f576cc5b077f170c7eb8ecbe3ea'],
+ [8453,'0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913','0xa6705a10bb756b5dea144591118be77d7af0c3eee3bf2dfe2583dcb0364fefab'],
+ [8453,'0x2Ce6311ddAE708829bc0784C967b7d77D19FD779','0x11b75a237997ab8328f65b2d5a55c10f0346d0a175741ed42ddf4f2c66b9e873']
+] as const;
+async function main(){
+ let failed=false;
+ for(const [chain,address,expected] of contracts){
+ try{
+ const response=await fetch('https://sourcify.dev/server/v2/contract/'+chain+'/'+address+'?fields=runtimeBytecode',{signal:AbortSignal.timeout(30000),redirect:'error'});
+ if(!response.ok)throw Error('HTTP '+response.status);
+ const result=await response.json();
+ const compiled=result.runtimeBytecode?.recompiledBytecode;
+ const deployed=result.runtimeBytecode?.onchainBytecode;
+ const valid=(v:unknown):v is Hex=>typeof v==='string'&&/^0x(?:[0-9a-f]{2})+$/i.test(v);
+ const exact=valid(compiled)&&valid(deployed)&&keccak256(compiled)===expected&&keccak256(deployed)===expected;
+ console.log(JSON.stringify({chain,address,runtimeMatch:result.runtimeMatch,exact,expected,compiledHash:valid(compiled)?keccak256(compiled):null,identityAuthenticated:false}));
+ if(!exact)failed=true;
+ }catch(e){failed=true;console.error(chain,address,String(e));}
+ }
+ if(failed)process.exitCode=1;
+}
+main().catch(e=>{console.error(e);process.exitCode=1;});
