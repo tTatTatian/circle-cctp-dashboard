@@ -1,0 +1,35 @@
+name: USDC replay witness bundles
+on:
+  push:
+    paths:
+      - scripts/usdc-replay-witness-bundle.ts
+      - src/protocol/replayWitnessBundle.ts
+      - .github/workflows/usdc-replay-witness-bundle.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  witness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - run: npx --no-install tsx --test tests/replayWitnessBundle.test.ts
+      - name: Collect bounded public replay witness candidates
+        run: |
+          set -o pipefail
+          npx --no-install tsx scripts/usdc-replay-witness-bundle.ts | tee replay-witness-report.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: replay-witness-bundles
+          path: |
+            replay-witness-report.jsonl
+            replay-witness-evidence/
+          retention-days: 14
