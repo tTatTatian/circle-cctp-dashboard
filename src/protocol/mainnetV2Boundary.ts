@@ -77,7 +77,14 @@ export function mainnetV2JournalHooks(storage:JournalStorage,id:string,route:Exe
    const destProofs=await Promise.all(clients(dst.domain).map(async c=>{
     const config=await inspectAttesters(c,dst.messageTransmitter,dst.chainId);
     const signatures=await verifyAttesterSignatures(message,attestation,config.enabled,config.threshold);
-    if(await c.readContract({address:dst.messageTransmitter,abi:nonceAbi,functionName:'usedNonces',args:[nonce as Hex]})!==0n)throw Error('Nonce already consumed');
+    if(await c.getChainId()!==dst.chainId)throw Error('Destination RPC mismatch');
+    const finalized=await c.getBlock({blockTag:'finalized'});
+    const [finalizedNonce,latestNonce,pendingNonce]=await Promise.all([
+     c.readContract({address:dst.messageTransmitter,abi:nonceAbi,functionName:'usedNonces',args:[nonce as Hex],blockNumber:finalized.number}),
+     c.readContract({address:dst.messageTransmitter,abi:nonceAbi,functionName:'usedNonces',args:[nonce as Hex],blockTag:'latest'}),
+     c.readContract({address:dst.messageTransmitter,abi:nonceAbi,functionName:'usedNonces',args:[nonce as Hex],blockTag:'pending'})
+    ]);
+    if(finalizedNonce!==0n||latestNonce!==0n||pendingNonce!==0n||(await c.getBlock({blockNumber:finalized.number})).hash!==finalized.hash)throw Error('Destination nonce consumed or canonical evidence changed');
     const result=await c.call({account:getAddress(tx.from),to:getAddress(tx.to),data:tx.input,value:0n});
     if(!result.data||decodeFunctionResult({abi:nonceAbi,functionName:'receiveMessage',data:result.data})!==true)throw Error('Destination mint simulation failed');
     const account=getAddress(tx.from),target=getAddress(tx.to);
