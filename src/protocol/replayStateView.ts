@@ -13,7 +13,7 @@ export function createReplayStateView(root:Hex,entries:readonly WitnessEntry[]){
   const p=parseWitnessProof(e.proof);
   if(original.has(p.address))throw Error('Duplicate replay account');
   const v=verifyReplayAccount(root,{address:p.address,slots:p.storageProof.map(s=>s.key)},e);
-  original.set(p.address,{present:v.present,nonce:v.nonce,balance:v.balance,code:v.code,storage:new Map(v.values.map(x=>[x.slot,x.value]))});
+  original.set(p.address,{present:v.present,nonce:v.nonce,balance:v.balance,code:v.code as Hex,storage:new Map(v.values.map(x=>[x.slot,x.value]))});
  }
  let state=clone(original);const checkpoints:Map<Hex,Account>[]=[];
  function account(m:Map<Hex,Account>,a:Hex){const key=address(a),v=m.get(key);if(!v)throw Error('Missing authenticated account: '+key);return v;}
