@@ -27,7 +27,7 @@ jobs:
             npm-audit.json
             package-lock.json
           if-no-files-found: error
-      - name: Reject high or critical runtime advisories
+      - name: Reject moderate, high or critical runtime advisories
         run: node scripts/check-runtime-audit.mjs
       - name: Inspect installed Circle CCTPx definitions
         run: |
@@ -209,6 +209,13 @@ jobs:
         with:
           name: usdc-fee-coverage
           path: usdc-fee-coverage.json
+          if-no-files-found: warn
+      - name: Read-only native USDC and V2 contract candidate evidence
+        run: timeout 120s ./node_modules/.bin/tsx scripts/probeUsdcNetworkIdentity.ts || echo 'Public network observation unavailable; no execution authorization'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: usdc-evm-network-evidence
+          path: usdc-evm-network-evidence.json
           if-no-files-found: warn
       - run: npm test
       - run: npm run build

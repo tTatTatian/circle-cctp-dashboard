@@ -19,7 +19,7 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci --no-audit --no-fund
-      - name: Reject high or critical runtime advisories
+      - name: Reject moderate, high or critical runtime advisories
         run: |
           npm audit --omit=dev --json > npm-audit.json || true
           node scripts/check-runtime-audit.mjs

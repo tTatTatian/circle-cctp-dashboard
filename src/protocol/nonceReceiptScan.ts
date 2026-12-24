@@ -9,9 +9,9 @@ export const scanChunkSize=1000n;
 export const scanChunkBudget=4;
 // Checkpoints only suppress repeated reads; no checkpoint, log or cursor authorizes
 // delivery. The caller must independently verify the complete canonical receipt.
-export async function scanNonceReceipt(storage:JournalStorage,id:string,identity:string,timestamp:bigint,head:{latest:bigint;finalized:bigint},reader:Reader){
+export async function scanNonceReceipt(storage:JournalStorage,id:string,identity:string,timestamp:bigint,head:{latest:bigint;finalized:bigint},reader:Reader,environment:'testnet'|'mainnet'='testnet'){
  if(head.finalized<0n||head.latest<head.finalized||head.latest>=2n**32n||timestamp<0n)throw Error('Invalid scan range');
- const key='circle-testnet-nonce-scan:'+id;
+ const key='circle-'+environment+'-nonce-scan:'+id;
  let start:bigint|undefined;
  try{
   const saved=JSON.parse(storage.getItem(key)??'null');
