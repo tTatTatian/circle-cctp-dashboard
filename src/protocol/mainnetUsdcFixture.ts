@@ -39,7 +39,13 @@ export async function inspectDirectUsdcFixtureDestination(peer:PublicClient,inpu
  const {sourceEvidence:s}=input,dst=documentedUsdcNetwork(s.expected.destinationDomain);
  if(await peer.getChainId()!==dst.chainId||!hash(input.destinationHash))throw Error('Wrong destination RPC or hash');
  const [tx,receipt]=await Promise.all([peer.getTransaction({hash:input.destinationHash}),peer.getTransactionReceipt({hash:input.destinationHash})]);
- if(!eq(tx.hash,input.destinationHash)||!eq(receipt.transactionHash,input.destinationHash)||!tx.to||!eq(tx.to,dst.messageTransmitter)||tx.value!==0n||tx.blockNumber!==receipt.blockNumber||tx.blockHash!==receipt.blockHash||receipt.blockNumber===0n)throw Error('Destination transaction identity mismatch');
+ if(!eq(tx.hash,input.destinationHash))throw Error('Destination transaction hash mismatch');
+ if(!eq(receipt.transactionHash,input.destinationHash))throw Error('Destination receipt hash mismatch');
+ if(!tx.to||!eq(tx.to,dst.messageTransmitter))throw Error('Destination transaction target is not the direct message transmitter');
+ if(tx.value!==0n)throw Error('Destination transaction has nonzero native value');
+ if(tx.blockNumber!==receipt.blockNumber)throw Error('Destination transaction/receipt block number mismatch');
+ if(tx.blockHash!==receipt.blockHash)throw Error('Destination transaction/receipt block hash mismatch');
+ if(receipt.blockNumber===0n)throw Error('Destination receipt has zero block number');
  if(!eq(encodeFunctionData({abi:receiveAbi,args:[input.message,input.attestation]}),tx.input))throw Error('Destination direct receiveMessage calldata mismatch');
  const [binding,mint,identity,messenger]=await Promise.all([inspectDestinationBinding(peer,{chainId:dst.chainId,hash:input.destinationHash,transmitter:dst.messageTransmitter,message:input.message}),inspectDestinationMint(peer,{chainId:dst.chainId,hash:input.destinationHash,token:dst.token,recipient:getAddress(s.expected.recipient),netAmount:s.netAmount}),verifyCctpxDestinationTransmitter(peer,dst.domain,receipt.blockNumber),verifyProxy(peer,dst.chainId,dst.tokenMessenger,messengerCandidate,receipt.blockNumber)]);
  if(binding.blockNumber!==receipt.blockNumber||mint.blockNumber!==receipt.blockNumber||identity.blockHash!==receipt.blockHash||messenger.blockHash!==receipt.blockHash)throw Error('Destination block identity mismatch');
