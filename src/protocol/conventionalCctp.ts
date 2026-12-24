@@ -378,9 +378,10 @@ export async function cancelConventional(id:string){
 
  // Bounded recent discovery. Candidates are not trusted until import verifies the exact burn.
  const burnDiscoveryAbi=parseAbi(['event DepositForBurn(address indexed burnToken,uint256 amount,address indexed depositor,bytes32 mintRecipient,uint32 destinationDomain,bytes32 destinationTokenMessenger,bytes32 destinationCaller,uint256 maxFee,uint32 indexed minFinalityThreshold,bytes hookData)']);
-export async function discoverConventionalBurns(wallet:Address,lookback=2000,backfill=false,domains:readonly number[]=[0,6]){
+export async function discoverConventionalBurns(wallet:Address,lookback=2000,backfill=false,domains:readonly number[]=[0,6],onProgress?:(source:number,done:number,total:number)=>void,signal?:AbortSignal){
  if(!domains.length||domains.some(d=>![0,1,2,3,6,7].includes(d)))throw Error('Unsupported discovery network');
  if(!Number.isSafeInteger(lookback)||lookback<1||lookback>20000)throw Error('Invalid historical scan range');
+ const partial=new Map<number,{source:number;hash:Hex}[]>();
  const results=await Promise.allSettled([...new Set(domains)].map(async source=>{
  const n=documentedUsdcNetwork(source);
  const heads=await independentRead(source,'discovery head',c=>c.getBlockNumber());
@@ -397,27 +398,35 @@ export async function discoverConventionalBurns(wallet:Address,lookback=2000,bac
  let previous:Hex[]=[];
  try{const stored=JSON.parse(localStorage.getItem(cacheKey)??'null');if(Array.isArray(stored?.hashes))previous=stored.hashes.filter(isHash).slice(0,10000);}catch{}
  let hashes=previous;
+ partial.set(source,hashes.map(hash=>({source,hash})));
  for(let batch=start;batch<=scanEnd;batch+=500n){const batchEnd=batch+499n<scanEnd?batch+499n:scanEnd;
- const observations=await independentRead(source,'recent wallet burns',async c=>{
+ if(signal?.aborted)throw Error('Scan cancelled');
+ const readBatch=()=>independentRead(source,'recent wallet burns',async c=>{
  const logs:{transactionHash:Hex|null}[]=[];
  for(let from=batch;from<=batchEnd;from+=500n){const to=batchEnd;
  const readRange=async(lo:bigint,hi:bigint):Promise<void>=>{
  try{logs.push(...await c.getLogs({address:n.tokenMessenger,event:burnDiscoveryAbi[0],args:{burnToken:n.token,depositor:getAddress(wallet)},fromBlock:lo,toBlock:hi,strict:true}));}
- catch(e){if(hi-lo<25n||!/range|limit|too many|timeout|timed out|413|response size/i.test(String(e)))throw e;const mid=(lo+hi)/2n;await readRange(lo,mid);await readRange(mid+1n,hi);}
+ catch(e){if(/429|rate.limit|too many requests/i.test(String(e))||hi-lo<25n||!/range|limit|too many|timeout|timed out|413|response size/i.test(String(e)))throw e;const mid=(lo+hi)/2n;await readRange(lo,mid);await readRange(mid+1n,hi);}
  };
  await readRange(from,to);
  }
  return [...new Set(logs.map(l=>l.transactionHash).filter(isHash))].sort();
  },30000);
+ let observations:Awaited<ReturnType<typeof readBatch>>|undefined;
+ for(let attempt=0;attempt<3;attempt++){if(signal?.aborted)throw Error('Scan cancelled');try{observations=await readBatch();break;}catch(e){if(attempt===2||!/rate limited|timed out|not available within|quorum unavailable/i.test(String(e)))throw e;await new Promise(resolve=>setTimeout(resolve,4000*2**attempt));}}
+ if(!observations)throw Error('Scan unavailable');
+ if(signal?.aborted)throw Error('Scan cancelled');
  const fresh=requireAgreement(observations);
  hashes=[...new Set([...fresh,...hashes])].slice(0,10000);
+ partial.set(source,hashes.map(hash=>({source,hash})));
+ onProgress?.(source,Number(batchEnd-start+1n),Number(scanEnd-start+1n));
  // Persist only contiguous verified coverage; backfill is committed after the whole older range succeeds.
  if(!backfill||batchEnd===scanEnd){try{localStorage.setItem(cacheKey,JSON.stringify({hashes,lastScan:{from:String(backfill?start:checkpoint?.from??start),to:String(backfill?checkpoint!.to:batchEnd)},updatedAt:Date.now()}));}catch{}}
  if(batchEnd<scanEnd)await new Promise(resolve=>setTimeout(resolve,750));
  }
  return hashes.map(hash=>({source,hash}));
  }));
- return {candidates:results.flatMap(r=>r.status==='fulfilled'?r.value:[]),incomplete:results.some(r=>r.status==='rejected'),failures:results.flatMap((r,i)=>r.status==='rejected'?[{source:[...new Set(domains)][i],reason:r.reason instanceof Error?r.reason.message.split('\n')[0]:'Unknown RPC scan error'}]:[])};
+ return {candidates:results.flatMap((r,i)=>r.status==='fulfilled'?r.value:partial.get([...new Set(domains)][i])??[]),incomplete:results.some(r=>r.status==='rejected'),failures:results.flatMap((r,i)=>r.status==='rejected'?[{source:[...new Set(domains)][i],reason:r.reason instanceof Error?r.reason.message.split('\n')[0]:'Unknown RPC scan error'}]:[])};
  }
 
  // Read-only status inspection; never authorizes a mint or marks a consumed nonce settled.
