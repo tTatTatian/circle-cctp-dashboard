@@ -48,6 +48,8 @@ export async function inspectMainnetTransfer(id:string,input:Input,authorization
  if(identities[0].blockHash!==identities[1].blockHash)throw Error('Destination contract identity block disagreement');
  const historical=input.destinationHash&&evidence.status==='candidate-settlement-evidence'?await Promise.all(destinations.map(client=>inspectHistoricalAttestation(client,{hash:input.destinationHash!,chainId:dst.chainId,domain:dst.domain,message:input.message,attestation:input.attestation}))):null;
  if(historical&&(historical[0].blockHash!==historical[1].blockHash||historical[0].nonce!==historical[1].nonce||historical[0].threshold!==historical[1].threshold||JSON.stringify(historical[0].signers)!==JSON.stringify(historical[1].signers)))throw Error('Historical attestation evidence disagreement');
+ const historicalTraceCorroborated=historical?.every(x=>x.transactionPrestateMatched&&x.transactionIndexMatched&&x.nonceUnusedAtParent&&x.nonceConsumed)===true;
+ if(historical&&historical[0].targetIndex!==historical[1].targetIndex)throw Error('Historical transaction index disagreement');
  const tokenIdentities=evidence.source.finalityVerified&&evidence.binding?.finalityVerified?await Promise.all([
  ...sources.map(client=>verifyNativeUsdcIdentity(client,src.domain,evidence.source.blockNumber)),
  ...destinations.map(client=>verifyNativeUsdcIdentity(client,dst.domain,identityBlock))
@@ -83,9 +85,9 @@ export async function inspectMainnetTransfer(id:string,input:Input,authorization
   const transmitter=documentedMainnetContracts(route.destination).messageTransmitter;
   const data=encodeFunctionData({abi:parseAbi(['function receiveMessage(bytes,bytes) returns (bool)']),args:[input.message,input.attestation]});
   const mintCandidate=validateRecoveryMint({from:review.wallet,to:transmitter,data},{wallet:review.wallet,transmitter,message:input.message,attestation:input.attestation});
-  return {...evidence,missingSettlementEvidence,historicalAttestation:historical,sourceTransmitterIdentity:sourceIdentities?.[0]??null,transmitterIdentity:identities[0],mintCandidate};
+  return {...evidence,missingSettlementEvidence,historicalTraceCorroborated,historicalAttestation:historical,sourceTransmitterIdentity:sourceIdentities?.[0]??null,transmitterIdentity:identities[0],mintCandidate};
  }
- return {...evidence,missingSettlementEvidence,historicalAttestation:historical,sourceTransmitterIdentity:sourceIdentities?.[0]??null,transmitterIdentity:identities[0]};
+ return {...evidence,missingSettlementEvidence,historicalTraceCorroborated,historicalAttestation:historical,sourceTransmitterIdentity:sourceIdentities?.[0]??null,transmitterIdentity:identities[0]};
  });
 }
 // Read-only candidate evidence. Local storage is not authenticated; audited contract
