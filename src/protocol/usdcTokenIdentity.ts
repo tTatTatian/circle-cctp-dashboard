@@ -18,6 +18,11 @@ export async function verifyNativeUsdcIdentity(client:PublicClient,domain:number
  const code=await client.getBytecode({address,blockNumber});
  if(!code||code==='0x'||keccak256(code).toLowerCase()!==hash.toLowerCase())throw Error('Unexpected USDC runtime fingerprint');
  }
+ if(domain===6){
+ const library=getAddress('0x2d943e25e1859ed786afe4afb2b42e14efac691e');
+ const code=await client.getBytecode({address:library,blockNumber});
+ if(!code||code==='0x'||keccak256(code)!=='0x150ffd179e8052572b1f2a18fa2f51c387038269a39d4284c83064aa1f41de3f')throw Error('Unexpected Base USDC linked library fingerprint');
+ }
  if((await client.getBlock({blockNumber})).hash!==block.hash)throw Error('Token identity block changed');
  return {domain,token:network.token,blockNumber,blockHash:block.hash,identityVerified:true as const};
 }
