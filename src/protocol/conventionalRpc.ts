@@ -53,7 +53,7 @@ export async function firstTwoIndependent<T>(tasks:readonly PeerTask<T>[],label:
 function client(url:string,batch:boolean):PublicClient{
  return createPublicClient({transport:http(url,{batch:batch?{batchSize:8,wait:4}:false,timeout:8000,retryCount:0})});
 }
-const extras:Record<number,readonly string[]>={0:['https://eth-mainnet.g.alchemy.com/public'],6:['https://base-mainnet.g.alchemy.com/public'],1:['https://avalanche-c-chain-rpc.publicnode.com'],2:['https://optimism-rpc.publicnode.com'],3:['https://arbitrum-one-rpc.publicnode.com']};
+const extras:Record<number,readonly string[]>={0:['https://eth-mainnet.g.alchemy.com/public'],6:['https://base-mainnet.g.alchemy.com/public'],1:['https://avalanche-c-chain-rpc.publicnode.com','https://avalanche.drpc.org'],2:['https://optimism-rpc.publicnode.com','https://optimism.drpc.org'],3:['https://arbitrum-one-rpc.publicnode.com','https://arbitrum.drpc.org'],7:['https://polygon-bor-rpc.publicnode.com']};
 export async function independentRead<T>(domain:number,purpose:string,read:(client:PublicClient)=>Promise<T>):Promise<[T,T]>{
  const n=documentedUsdcNetwork(domain);
  const urls=[...new Map([...n.urls,...(extras[domain]??[])].map(url=>[new URL(url).hostname,url])).values()];
