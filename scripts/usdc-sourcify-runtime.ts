@@ -55,6 +55,12 @@ async function main(){
  const compiled=result.runtimeBytecode?.recompiledBytecode,deployed=result.runtimeBytecode?.onchainBytecode;
  const valid=(v:unknown):v is Hex=>typeof v==='string'&&/^0x(?:[0-9a-f]{2})+$/i.test(v);
  console.log(JSON.stringify({library,runtimeMatch:result.runtimeMatch,compiledHash:valid(compiled)?keccak256(compiled):null,deployedHash:valid(deployed)?keccak256(deployed):null,transformations:result.runtimeBytecode?.transformations??null,transformationValues:result.runtimeBytecode?.transformationValues??null,identityAuthenticated:false}));
- if(failed)process.exitCode=1;
+ const tr=result.runtimeBytecode?.transformations;
+ const value=result.runtimeBytecode?.transformationValues?.callProtection;
+ const reconstructed=valid(compiled)&&compiled.slice(2,4)==='73'&&compiled.slice(4,44)==='0'.repeat(40)&&Array.isArray(tr)&&tr.length===1&&tr[0].type==='replace'&&tr[0].offset===1&&tr[0].reason==='callProtection'&&value===library?('0x'+compiled.slice(2,4)+library.slice(2)+compiled.slice(44)) as Hex:null;
+ const expectedLibraryHash='0x150ffd179e8052572b1f2a18fa2f51c387038269a39d4284c83064aa1f41de3f';
+ const libraryMatch=!!reconstructed&&valid(deployed)&&keccak256(reconstructed)===expectedLibraryHash&&keccak256(deployed)===expectedLibraryHash;
+ console.log(JSON.stringify({library,libraryMatch,identityAuthenticated:false}));
+ if(failed||!libraryMatch)process.exitCode=1;
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});
