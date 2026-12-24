@@ -1,0 +1,22 @@
+name: Public recovery coverage probe
+on:
+  push:
+    branches: [stage-5-350-public-coverage-probe]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - name: Read SDK metadata and historical public endpoints
+        run: node scripts/public-coverage-probe.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: public-coverage-evidence
+          path: public-coverage.json
