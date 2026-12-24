@@ -1,7 +1,7 @@
 import {TransferJournal,type JournalStorage} from './journal';
 import {conventionalRecords} from './conventionalCctp';
 import type {TransferRecord} from './lifecycle';
-export type HistoryRecord=TransferRecord&{environment:'testnet'|'mainnet';asset:'USDC'|'EURC'|'Unknown';protocol?:string;adapter?:'conventional';source?:number;destination?:number;amount?:string;speed?:string;wallet?:string};
+export type HistoryRecord=TransferRecord&{environment:'testnet'|'mainnet';asset:'USDC'|'EURC'|'Unknown';protocol?:string;adapter?:'conventional'|'eurc-evidence';source?:number;destination?:number;amount?:string;speed?:string;wallet?:string};
 export function readUnifiedHistory(storage:JournalStorage){
  const records:HistoryRecord[]=[];const errors:string[]=[];
  for(const environment of ['testnet','mainnet'] as const){
@@ -23,5 +23,18 @@ export function readUnifiedHistory(storage:JournalStorage){
  records.push({id:r.id,state,environment:'mainnet',asset:'USDC',protocol:'CCTP_V2',adapter:'conventional',source:r.source,destination:r.destination,amount:r.amount,speed:r.speed,wallet:r.wallet,sourceTx:r.sourceHash,destinationTx:r.mintHash});
  }
  }catch{errors.push('Conventional journal unavailable; preserve local data.');}
+ // Imported evidence is display-only; never manufacture an executable journal.
+ const indexed=storage as JournalStorage & {length?:number;key?:(index:number)=>string|null};
+ try{
+ for(let i=0;i<(indexed.length??0);i++){
+ const key=indexed.key?.(i);
+ if(!key?.startsWith('circle-eurc-verified-source-v1:'))continue;
+ const e=JSON.parse(storage.getItem(key)??'null'),v=e?.intent;
+ const hash=(x:unknown)=>typeof x==='string'&&/^0x[0-9a-f]{64}$/i.test(x);
+ if(e?.version!==1||e.recoveryAuthorized!==false||!hash(e.sourceTx)||!hash(e.blockHash)||!hash(e.messageHash)||!hash(e.sourceCallHash)||!v||!/^0x[0-9a-f]{40}$/i.test(v.wallet)||v.wallet.toLowerCase()!==v.recipient?.toLowerCase()||![0,6].includes(v.source)||v.destination!==(v.source===6?0:6)||typeof v.amount!=='string'||!/^\d+(\.\d{1,6})?$/.test(v.amount)||!['FAST','SLOW'].includes(e.speed)||key!=='circle-eurc-verified-source-v1:'+v.wallet.toLowerCase()+':'+v.source+':'+e.sourceTx.toLowerCase())continue;
+ if(records.some(r=>r.environment==='mainnet'&&r.sourceTx?.toLowerCase()===e.sourceTx.toLowerCase()))continue;
+ records.push({id:key,state:'recovery-required',environment:'mainnet',asset:'EURC',protocol:'CCTPX',adapter:'eurc-evidence',source:v.source,destination:v.destination,amount:v.amount,speed:e.speed,wallet:v.wallet,sourceTx:e.sourceTx});
+ }
+ }catch{errors.push('Imported EURC evidence unavailable; preserve local data.');}
  return {records,errors};
 }
