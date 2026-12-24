@@ -1,5 +1,5 @@
 import {pacedFetch} from './cctpxDestinationRpc';
-import {createPublicClient,http,parseAbi,getAddress,pad,keccak256,encodeFunctionData,type Address,type Hex,type PublicClient} from 'viem';
+import {serializeTransaction,createPublicClient,http,parseAbi,getAddress,pad,keccak256,encodeFunctionData,type Address,type Hex,type PublicClient} from 'viem';
 import {documentedUsdcNetwork} from './usdcEvmNetworks';
 import {selectRoute} from './routing';
 import {directBurnAbi,bindDirectUsdcCalldata,type DirectUsdcExpected} from './usdcV2Intent';
@@ -9,6 +9,8 @@ const messengerAbi=parseAbi(['function localMessageTransmitter() view returns (a
 const transmitterAbi=parseAbi(['function localDomain() view returns (uint32)','function version() view returns (uint32)','function paused() view returns (bool)','function signatureThreshold() view returns (uint256)','function getNumEnabledAttesters() view returns (uint256)']);
 const minterAbi=parseAbi(['function localTokenMessenger() view returns (address)','function getLocalToken(uint32,bytes32) view returns (address)','function paused() view returns (bool)','function burnLimitsPerMessage(address) view returns (uint256)']);
 const tokenAbi=parseAbi(['function decimals() view returns (uint8)','function paused() view returns (bool)','function balanceOf(address) view returns (uint256)','function allowance(address,address) view returns (uint256)']);
+const gasOracle='0x420000000000000000000000000000000000000F' as const;
+const gasOracleAbi=parseAbi(['function getL1Fee(bytes) view returns (uint256)','function getOperatorFee(uint256) view returns (uint256)']);
 const slot='0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc';
 const eq=(a:string,b:string)=>a.toLowerCase()===b.toLowerCase();
 const word=(address:string)=>pad(getAddress(address),{size:32});
@@ -119,8 +121,10 @@ export async function inspectMainnetV2Route(source:number,destination:number,amo
    if(maxFeePerGas===undefined||maxFeePerGas<=0n||gas<=0n)throw Error('Invalid gas fee estimate');
    const estimatedGasCost=gas*maxFeePerGas;
    // Base charges additional L1 data and potentially operator fees. Until an exact unsigned transaction envelope is available, do not assert total affordability.
-   const additionalFeesUnresolved=source===6;
-   return {balance,allowance,gasBalance,gas,maxFeePerGas,estimatedGasCost,additionalFeesUnresolved,gasAffordable:!additionalFeesUnresolved&&gasBalance>=estimatedGasCost,callResult:call.data??'0x',simulation:'Exact burn gas estimate succeeded; not broadcast'};
+   let additionalFeesUnresolved=source===6,l1Fee:bigint|undefined,operatorFee:bigint|undefined;
+   if(source===6){try{const nonce=await c.getTransactionCount({address:tx.from,blockNumber});const envelope=serializeTransaction({type:'eip1559',chainId:src.chainId,nonce,to:tx.to,data:tx.input,value:0n,gas,maxFeePerGas,maxPriorityFeePerGas:fees.maxPriorityFeePerGas??0n});[l1Fee,operatorFee]=await Promise.all([c.readContract({address:gasOracle,abi:gasOracleAbi,functionName:'getL1Fee',args:[envelope],blockNumber}),c.readContract({address:gasOracle,abi:gasOracleAbi,functionName:'getOperatorFee',args:[gas],blockNumber})]);additionalFeesUnresolved=false;}catch{}}
+   const estimatedTotalCost=estimatedGasCost+(l1Fee??0n)+(operatorFee??0n);
+   return {balance,allowance,gasBalance,gas,maxFeePerGas,estimatedGasCost,additionalFeesUnresolved,l1Fee,operatorFee,estimatedTotalCost,gasAffordable:!additionalFeesUnresolved&&gasBalance>=estimatedTotalCost,callResult:call.data??'0x',simulation:'Exact burn gas estimate succeeded; not broadcast'};
   }));
   requireMatchingEndpoint(reads.map(read=>({balance:read.balance,allowance:read.allowance,gasBalance:read.gasBalance,callResult:'callResult' in read?read.callResult:null})));
   const gasAffordable=reads.every(read=>'gasAffordable' in read&&read.gasAffordable===true);
