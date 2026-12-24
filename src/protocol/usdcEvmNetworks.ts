@@ -132,7 +132,10 @@ const entries=[
   "token": "0xfa2958cb79b0491cc627c1557f441ef849ca8eb1",
   "urls": [
    "https://erpc.xdcrpc.com",
-   "https://erpc.xinfin.network"
+   "https://erpc.xinfin.network",
+   "https://earpc.xinfin.network",
+   "https://rpc.xdc.org",
+   "https://xdc.public-rpc.com/"
   ]
  },
  {
