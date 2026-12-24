@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - scripts/usdc-replay-witness-bundle.ts
+      - scripts/verify-replay-witness-artifacts.ts
       - src/protocol/replayWitnessBundle.ts
       - .github/workflows/usdc-replay-witness-bundle.yml
   workflow_dispatch:
@@ -25,6 +26,8 @@ jobs:
         run: |
           set -o pipefail
           npx --no-install tsx scripts/usdc-replay-witness-bundle.ts | tee replay-witness-report.jsonl
+      - name: Independently re-read and verify saved artifacts
+        run: npx --no-install tsx scripts/verify-replay-witness-artifacts.ts
       - uses: actions/upload-artifact@v4
         if: always()
         with:

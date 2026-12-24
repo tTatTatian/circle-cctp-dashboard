@@ -1,7 +1,7 @@
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {decodeFunctionData,parseAbi,keccak256,encodeAbiParameters,toHex,type Hex} from 'viem';
 import {recoverCctpxAttestationSigners} from '../src/protocol/cctpxAttestationSignatures';
-import {reconstructHeader} from '../src/protocol/blockCommitmentEvidence';
+import {reconstructHeader,verifyRpcBlockTransactions} from '../src/protocol/blockCommitmentEvidence';
 import {documentedUsdcNetwork} from '../src/protocol/usdcEvmNetworks';
 import {normalizeAccesses,traceAccessHints,verifyReplayAccount,verifyReplayBundle,type WitnessAccess,type WitnessEntry} from '../src/protocol/replayWitnessBundle';
 const fixtures=[{domain:0,hash:'0x9ce7cf636fa948d58b47f72b914f872c94e6e8bc153f682b95f0dadcc8db85d0'},{domain:6,hash:'0xdc0e9aeaa49902f940013cc31d2ca62302ad0ebdfc9c61fe413a7776c102707b'}] as const;
@@ -36,6 +36,9 @@ async function inspect(f:typeof fixtures[number]){
  }
  if(!anchor)throw Error('No anchored target');
  const {header,parent,tx,block,parentRaw}=anchor;
+ let fullBlock:unknown=null,transactionRootVerified=false;
+ for(const url of peers){try{const full=await rpc(url,'eth_getBlockByHash',[header.hash,true]);verifyRpcBlockTransactions(block,full,f.domain);fullBlock=full;transactionRootVerified=true;break;}catch{}}
+
  const {args:[message,attestation]}=decodeFunctionData({abi:parseAbi(['function receiveMessage(bytes,bytes) returns (bool)']),data:tx.input});
  const {signers}=await recoverCctpxAttestationSigners(message,attestation);
  const nonce=('0x'+message.slice(26,90)) as Hex;
@@ -76,8 +79,8 @@ async function inspect(f:typeof fixtures[number]){
   if(!found)missing.push(a.address);
  }
  const verifiedSelected=missing.length===0&&selected.length>0&&verifyReplayBundle(parent.stateRoot,selected,entries).verifiedAgainstSuppliedRoot;
- const report={domain:f.domain,target:f.hash,blockHash:header.hash,parentHash:parent.hash,parentStateRoot:parent.stateRoot,targetIndex:Number(BigInt(tx.transactionIndex)),traceHost,hintAccounts:all.length,hintSlots:all.reduce((n,a)=>n+a.slots.length,0),selectedAccounts:selected.length,verifiedAccounts:entries.length,missing,selectedSlots:selected.reduce((n,a)=>n+a.slots.length,0),verifiedSelected,requests:count,accessCompletenessVerified:false,consensusAuthenticated:false,executionReplayed:false,authorization:false};
- writeFileSync(output+'/'+f.domain+'.json',JSON.stringify({report,block,parent:parentRaw,selected,entries,sources},null,2));emit(report);
+ const report={domain:f.domain,target:f.hash,blockHash:header.hash,parentHash:parent.hash,parentStateRoot:parent.stateRoot,targetIndex:Number(BigInt(tx.transactionIndex)),transactionRootVerified,traceHost,hintAccounts:all.length,hintSlots:all.reduce((n,a)=>n+a.slots.length,0),selectedAccounts:selected.length,verifiedAccounts:entries.length,missing,selectedSlots:selected.reduce((n,a)=>n+a.slots.length,0),verifiedSelected,requests:count,accessCompletenessVerified:false,consensusAuthenticated:false,executionReplayed:false,authorization:false};
+ writeFileSync(output+'/'+f.domain+'.json',JSON.stringify({report,block,fullBlock,parent:parentRaw,selected,entries,sources},null,2));emit(report);
 }
 async function main(){for(const f of fixtures){try{await inspect(f);}catch(e){emit({domain:f.domain,error:explain(e),authorization:false});}}}
 main().catch(()=>{process.exitCode=1;});

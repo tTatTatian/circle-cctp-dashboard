@@ -70,3 +70,14 @@ export function verifyReplayBundle(root:Hex,accesses:readonly WitnessAccess[],en
  const accounts=wanted.map(a=>{const e=byAddress.get(a.address);if(!e)throw Error('Missing account witness');return verifyReplayAccount(root,a,e);});
  return {accounts,verifiedAgainstSuppliedRoot:true as const,accessCompletenessVerified:false as const,consensusAuthenticated:false as const,executionReplayed:false as const,authorization:false as const};
 }
+
+export function verifyPartialReplayBundle(root:Hex,accesses:readonly WitnessAccess[],entries:readonly WitnessEntry[]){
+ const wanted=normalizeAccesses(accesses),byAddress=new Map(wanted.map(a=>[a.address,a]));
+ const seen=new Set<Hex>();
+ for(const e of entries){
+  const address=parseWitnessProof(e.proof).address,access=byAddress.get(address);
+  if(!access||seen.has(address))throw Error('Unexpected or duplicate account witness');
+  verifyReplayAccount(root,access,e);seen.add(address);
+ }
+ return {verifiedAccounts:seen.size,missing:wanted.filter(a=>!seen.has(a.address)).map(a=>a.address),selectedComplete:wanted.length>0&&seen.size===wanted.length,accessCompletenessVerified:false as const,consensusAuthenticated:false as const,executionReplayed:false as const,authorization:false as const};
+}

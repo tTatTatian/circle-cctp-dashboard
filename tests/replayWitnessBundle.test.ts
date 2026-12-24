@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {keccak256,toHex,toRlp,type Hex} from 'viem';
-import {verifyReplayBundle,verifyReplayAccount,traceAccessHints} from '../src/protocol/replayWitnessBundle';
+import {verifyReplayBundle,verifyReplayAccount,traceAccessHints,verifyPartialReplayBundle} from '../src/protocol/replayWitnessBundle';
 const address='0x0000000000000000000000000000000000000001' as const;
 const absent='0x0000000000000000000000000000000000000002' as const;
 const slot=toHex(7n,{size:32}),code='0x6000' as const;
@@ -27,4 +27,13 @@ test('rejects missing duplicate wrong-root altered-code and forged absent-accoun
 test('trace access hints ignore claimed values and validate slots',()=>{
  assert.deepEqual(traceAccessHints({[address]:{balance:'0xffff',storage:{[slot]:'0xffff'}}}),[{address,slots:[slot]}]);
  assert.throws(()=>traceAccessHints({[address]:{storage:{bad:'0x1'}}}));
+});
+
+test('partially collected bundles remain verifiable and report precise missing accounts',()=>{
+ const access=[{address,slots:[slot]},{address:absent,slots:[slot]}];
+ const entry={proof,code};
+ assert.deepEqual(verifyPartialReplayBundle(root,access,[entry]).missing,[absent]);
+ assert.equal(verifyPartialReplayBundle(root,access,[entry]).selectedComplete,false);
+ assert.throws(()=>verifyPartialReplayBundle(root,access,[entry,entry]));
+ assert.throws(()=>verifyPartialReplayBundle(root,[access[1]],[entry]));
 });
