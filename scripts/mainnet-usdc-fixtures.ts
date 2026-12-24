@@ -36,16 +36,21 @@ async function fixture(source:number,destination:number,speed:'SLOW'|'FAST'){
  if(await ss[0].getChainId()!==src.chainId||await ds[0].getChainId()!==dst.chainId)throw Error('Discovery RPC chain mismatch');
  const [sourceHead,destHead]=await Promise.all([ss[0].getBlock({blockTag:'finalized'}),ds[0].getBlock({blockTag:'finalized'})]);
  const sourceSeconds=source===6?2n:12n,destinationSeconds=destination===6?2n:12n;
- const end=sourceHead.number-3600n/sourceSeconds,span=600n/sourceSeconds;
+ const end=sourceHead.number-3600n/sourceSeconds,span=1800n/sourceSeconds;
  let attempts=0,last='No matching direct finalized burn';
- for(let window=0;window<4;window++){
+ const counts={windows:0,events:0,routeEvents:0,wrappedOrDifferentCalldata:0,directCandidates:0};
+ for(let window=0;window<6;window++){
   const toBlock=end-BigInt(window)*span,fromBlock=toBlock-span+1n;
   const logs=await ss[0].getLogs({address:src.tokenMessenger,event:deposited,args:{burnToken:src.token,minFinalityThreshold:speed==='FAST'?1000:2000},fromBlock,toBlock,strict:true});
-  for(const log of logs.filter(x=>x.args.destinationDomain===destination&&x.args.hookData==='0x'&&BigInt(x.args.destinationCaller)===0n).slice(0,8)){
-   if(++attempts>12)throw Error('Discovery candidate bound exceeded: '+last);
+  counts.windows++;counts.events+=logs.length;
+  const routeLogs=logs.filter(x=>x.args.destinationDomain===destination&&x.args.hookData==='0x'&&BigInt(x.args.destinationCaller)===0n);
+  counts.routeEvents+=routeLogs.length;
+  for(const log of routeLogs.slice(0,24)){
+   if(++attempts>96)return {source,destination,speed,blocked:'Discovery candidate bound exceeded: '+last,counts,executionAuthorized:false};
    try{
     const sourceHash=log.transactionHash,tx=await ss[0].getTransaction({hash:sourceHash});
-    directUsdcFixtureIntent(tx,source,destination,speed);
+    try{directUsdcFixtureIntent(tx,source,destination,speed);}catch(e){counts.wrappedOrDifferentCalldata++;last=err(e);continue;}
+    counts.directCandidates++;
     const att=await attest(source,sourceHash);
     const sourceEvidence=agreeFixtureObservations(...await Promise.all(ss.map(peer=>inspectDirectUsdcFixtureSource(peer,{source,destination,speed,sourceHash,message:att.message}))) as [Awaited<ReturnType<typeof inspectDirectUsdcFixtureSource>>,Awaited<ReturnType<typeof inspectDirectUsdcFixtureSource>>]);
     const timestamp=(await ss[0].getBlock({blockNumber:sourceEvidence.blockNumber})).timestamp;
@@ -64,11 +69,11 @@ async function fixture(source:number,destination:number,speed:'SLOW'|'FAST'){
     // The historical trace blocker is deliberately reported separately; a
     // normal finalized receipt and signature check do not prove exact prestate.
     const historical=await Promise.all(ds.map(async peer=>{try{const p=await inspectHistoricalAttestation(peer,{hash:destinationHash!,chainId:dst.chainId,domain:destination,...att});return {trace:p.traceEvidence.status,configuration:p.configurationPrestate.status,nonceStorage:p.nonceStorage.status};}catch(e){return {unavailable:err(e)};}}));
-    return {source,destination,speed,sourceHash,destinationHash,sourceEvidence,destinationEvidence,historical,executionAuthorized:false};
+    return {source,destination,speed,sourceHash,destinationHash,sourceEvidence,destinationEvidence,historical,counts,executionAuthorized:false};
    }catch(e){last=err(e);}
   }
  }
- throw Error(last);
+ return {source,destination,speed,blocked:last,counts,executionAuthorized:false};
 }
 async function main(){
  const results=[];
