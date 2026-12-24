@@ -1,3 +1,4 @@
+import {inspectHistoricalAttestation} from './cctpxHistoricalAttestation';
 import {verifyCctpxDestinationTransmitter} from './cctpxContractIdentity';
 import {documentedUsdcNetwork} from './usdcEvmNetworks';
 import {pacedFetch} from './cctpxDestinationRpc';
@@ -42,13 +43,15 @@ export async function inspectMainnetTransfer(id:string,input:Input){
  const identityBlock=evidence.binding?.finalityVerified?evidence.binding.blockNumber:observations.reduce((min,e)=>e.nonce.blockNumber<min?e.nonce.blockNumber:min,evidence.nonce.blockNumber);
  const identities=await Promise.all(destinations.map(client=>verifyCctpxDestinationTransmitter(client,dst.domain,identityBlock)));
  if(identities[0].blockHash!==identities[1].blockHash)throw Error('Destination contract identity block disagreement');
+ const historical=input.destinationHash&&evidence.status==='candidate-settlement-evidence'?await Promise.all(destinations.map(client=>inspectHistoricalAttestation(client,{hash:input.destinationHash!,chainId:dst.chainId,domain:dst.domain,message:input.message,attestation:input.attestation}))):null;
+ if(historical&&(historical[0].blockHash!==historical[1].blockHash||historical[0].nonce!==historical[1].nonce||historical[0].threshold!==historical[1].threshold||JSON.stringify(historical[0].signers)!==JSON.stringify(historical[1].signers)))throw Error('Historical attestation evidence disagreement');
  const current=journal.list().find(r=>r.id===id);
  if(window.localStorage.getItem('circle-mainnet-intent:'+id)!==raw||JSON.stringify(current)!==JSON.stringify(record))throw Error('Recovery intent or journal changed during inspection');
  if(evidence.status==='unused-finalized-nonce'&&!record.destinationTx&&evidence.source.finalityVerified){
   const transmitter=documentedMainnetContracts(route.destination).messageTransmitter;
   const data=encodeFunctionData({abi:parseAbi(['function receiveMessage(bytes,bytes) returns (bool)']),args:[input.message,input.attestation]});
   const mintCandidate=validateRecoveryMint({from:review.wallet,to:transmitter,data},{wallet:review.wallet,transmitter,message:input.message,attestation:input.attestation});
-  return {...evidence,sourceTransmitterIdentity:sourceIdentities?.[0]??null,transmitterIdentity:identities[0],mintCandidate};
+  return {...evidence,historicalAttestation:historical,sourceTransmitterIdentity:sourceIdentities?.[0]??null,transmitterIdentity:identities[0],mintCandidate};
  }
  return {...evidence,sourceTransmitterIdentity:sourceIdentities?.[0]??null,transmitterIdentity:identities[0]};
  });
