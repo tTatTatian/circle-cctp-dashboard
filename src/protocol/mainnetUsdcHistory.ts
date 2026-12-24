@@ -29,6 +29,7 @@ export async function inspectRecordedMainnetUsdc(id:string,authorization?:Parame
  if(typeof item.message!=='string'||!/^0x[0-9a-fA-F]{752}$/.test(item.message)||typeof item.attestation!=='string'||!/^0x(?:[0-9a-fA-F]{2})+$/.test(item.attestation))throw Error('Malformed or unsupported direct USDC message');
  const input:Parameters<typeof inspectMainnetTransfer>[1]={source:source.client,destination:destination.client,sourceChainId:source.chainId,destinationChainId:destination.chainId,sourceTransmitter:source.transmitter,destinationTransmitter:destination.transmitter,sourceHash:record.sourceTx,destinationHash:record.destinationTx,destinationToken:destination.token,message:item.message as Hex,attestation:item.attestation as Hex,expected:{sourceDomain:source.domain,destinationDomain:destination.domain,burnToken:source.token,amount:validateStablecoinAmount(intent.review.amount),recipient:getAddress(intent.review.recipient)}};
  const outstanding=(e:Awaited<ReturnType<typeof inspectMainnetTransfer>>)=>'missingSettlementEvidence' in e&&Array.isArray(e.missingSettlementEvidence)?e.missingSettlementEvidence.join(', '):'Settlement evidence unavailable — authentication required';
+ const historicalStatus=(e:Awaited<ReturnType<typeof inspectMainnetTransfer>>)=>'historicalTraceStatus' in e?'; historical trace evidence: '+e.historicalTraceStatus+' (not independent execution proof)':'';
  let evidence=await inspectMainnetTransfer(id,input,authorization);
  if(evidence.status==='destination-evidence-required'&&!record.destinationTx){
   const block=await source.client.getBlock({blockNumber:evidence.source.blockNumber});
@@ -41,9 +42,9 @@ export async function inspectRecordedMainnetUsdc(id:string,authorization?:Parame
   },'mainnet');
   if(!scanned.hash)return 'Nonce consumed — searching bounded receipt ranges (next block '+scanned.nextBlock+')';
   evidence=await inspectMainnetTransfer(id,{...input,destinationHash:scanned.hash},authorization);
-  return 'Discovered destination candidate '+scanned.hash+' — '+evidence.status+'; not recorded or settled. Outstanding verification: '+outstanding(evidence);
+  return 'Discovered destination candidate '+scanned.hash+' — '+evidence.status+'; not recorded or settled. Outstanding verification: '+outstanding(evidence)+historicalStatus(evidence);
  }
- if(evidence.status==='candidate-settlement-evidence')return 'Candidate finalized delivery — outstanding verification: '+outstanding(evidence);
+ if(evidence.status==='candidate-settlement-evidence')return 'Candidate finalized delivery — outstanding verification: '+outstanding(evidence)+historicalStatus(evidence);
  return evidence.status==='candidate-delivery-evidence'?'Candidate delivery — finality or authentication pending':evidence.status==='destination-evidence-required'?'Nonce consumed — destination receipt required':'Candidate unused nonce — retry remains disabled';
 }
 
