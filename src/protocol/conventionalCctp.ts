@@ -367,15 +367,17 @@ export async function cancelConventional(id:string){
  }
 
  // Bounded recent discovery. Candidates are not trusted until import verifies the exact burn.
- const burnDiscoveryAbi=parseAbi(['event DepositForBurn(address indexed burnToken,uint256 amount,address indexed depositor,bytes32 mintRecipient,uint32 destinationDomain,bytes32 destinationTokenMessenger,bytes32 destinationCaller,uint256 maxFee,uint32 minFinalityThreshold,bytes hookData)']);
-export async function discoverConventionalBurns(wallet:Address){
+ const burnDiscoveryAbi=parseAbi(['event DepositForBurn(address indexed burnToken,uint256 amount,address indexed depositor,bytes32 mintRecipient,uint32 destinationDomain,bytes32 destinationTokenMessenger,bytes32 destinationCaller,uint256 maxFee,uint32 indexed minFinalityThreshold,bytes hookData)']);
+export async function discoverConventionalBurns(wallet:Address,lookback=2000){
+ if(!Number.isSafeInteger(lookback)||lookback<1||lookback>20000)throw Error('Invalid historical scan range');
  const results=await Promise.allSettled([0,6].map(async source=>{
  const n=documentedUsdcNetwork(source);
  const heads=await independentRead(source,'discovery head',c=>c.getBlockNumber());
  const end=heads.reduce((a,b)=>a<b?a:b);
- const start=end>2000n?end-2000n:0n;
+ const start=end>BigInt(lookback)?end-BigInt(lookback):0n;
  const observations=await independentRead(source,'recent wallet burns',async c=>{
- const logs=await c.getLogs({address:n.tokenMessenger,event:burnDiscoveryAbi[0],args:{burnToken:n.token,depositor:getAddress(wallet)},fromBlock:start,toBlock:end});
+ const logs=[];
+ for(let from=start;from<=end;from+=2000n){const to=from+1999n<end?from+1999n:end;logs.push(...await c.getLogs({address:n.tokenMessenger,event:burnDiscoveryAbi[0],args:{burnToken:n.token,depositor:getAddress(wallet)},fromBlock:from,toBlock:to,strict:true}));}
  return [...new Set(logs.map(l=>l.transactionHash).filter(isHash))].sort();
  });
  return requireAgreement(observations).map(hash=>({source,hash}));
