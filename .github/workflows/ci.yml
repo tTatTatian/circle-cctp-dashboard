@@ -27,7 +27,7 @@ jobs:
             npm-audit.json
             package-lock.json
           if-no-files-found: error
-      - name: Reject high or critical runtime advisories
+      - name: Reject moderate, high or critical runtime advisories
         run: node scripts/check-runtime-audit.mjs
       - name: Inspect installed Circle CCTPx definitions
         run: |
