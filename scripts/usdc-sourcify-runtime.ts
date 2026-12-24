@@ -18,6 +18,23 @@ async function main(){
  const exact=valid(compiled)&&valid(deployed)&&keccak256(compiled)===expected&&keccak256(deployed)===expected;
  console.log(JSON.stringify({chain,address,runtimeMatch:result.runtimeMatch,exact,expected,compiledHash:valid(compiled)?keccak256(compiled):null,identityAuthenticated:false}));
  if(!exact){
+ if(valid(compiled)&&valid(deployed)){
+ let reconstructed=compiled.slice(2);
+ const allowed=chain===1?(address===contracts[0][1]?[[2143,43]]:[[23411,53]]):[[18391,20],[20106,20]];
+ const transforms=result.runtimeBytecode?.transformations;
+ const values=result.runtimeBytecode?.transformationValues;
+ let acceptable=Array.isArray(transforms)&&transforms.length===allowed.length;
+ for(const [offset,length] of allowed){
+ const tr=Array.isArray(transforms)?transforms.find((x:any)=>x.offset===offset&&x.type==='replace'&&x.reason===(chain===1?'cborAuxdata':'library')):null;
+ const value=tr?(chain===1?values?.cborAuxdata?.[tr.id]:values?.libraries?.[tr.id]):null;
+ if(!valid(value)||value.length!==2+length*2||(chain===8453&&value.toLowerCase()!=='0x2d943e25e1859ed786afe4afb2b42e14efac691e')){acceptable=false;continue;}
+ if(chain===1&&(offset+length!==reconstructed.length/2||parseInt(reconstructed.slice(-4),16)!==length-2||parseInt(value.slice(-4),16)!==length-2)){acceptable=false;continue;}
+ reconstructed=reconstructed.slice(0,offset*2)+value.slice(2)+reconstructed.slice((offset+length)*2);
+ }
+ const reconstructedHash=keccak256(('0x'+reconstructed) as Hex);
+ console.log(JSON.stringify({chain,address,reconstructedHash,transformationMatch:acceptable&&reconstructedHash===expected&&keccak256(deployed)===expected,identityAuthenticated:false}));
+ }
+
  const a=valid(compiled)?compiled.slice(2):'',b=valid(deployed)?deployed.slice(2):'';
  const ranges:{start:number;length:number}[]=[];
  for(let i=0;i<Math.min(a.length,b.length);i+=2){
