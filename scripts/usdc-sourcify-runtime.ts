@@ -17,7 +17,17 @@ async function main(){
  const valid=(v:unknown):v is Hex=>typeof v==='string'&&/^0x(?:[0-9a-f]{2})+$/i.test(v);
  const exact=valid(compiled)&&valid(deployed)&&keccak256(compiled)===expected&&keccak256(deployed)===expected;
  console.log(JSON.stringify({chain,address,runtimeMatch:result.runtimeMatch,exact,expected,compiledHash:valid(compiled)?keccak256(compiled):null,identityAuthenticated:false}));
- if(!exact)failed=true;
+ if(!exact){
+ const a=valid(compiled)?compiled.slice(2):'',b=valid(deployed)?deployed.slice(2):'';
+ const ranges:{start:number;length:number}[]=[];
+ for(let i=0;i<Math.min(a.length,b.length);i+=2){
+ if(a.slice(i,i+2)===b.slice(i,i+2))continue;
+ const last=ranges.at(-1);
+ if(last&&last.start+last.length===i/2)last.length++;else ranges.push({start:i/2,length:1});
+ }
+ console.log(JSON.stringify({chain,address,deployedHash:valid(deployed)?keccak256(deployed):null,compiledBytes:a.length/2,deployedBytes:b.length/2,differenceRanges:ranges,transformations:result.runtimeBytecode?.transformations??null,transformationValues:result.runtimeBytecode?.transformationValues??null,diagnosticOnly:true}));
+ failed=true;
+ }
  }catch(e){failed=true;console.error(chain,address,String(e));}
  }
  if(failed)process.exitCode=1;
