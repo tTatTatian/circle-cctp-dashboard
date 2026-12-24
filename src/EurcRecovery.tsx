@@ -99,7 +99,7 @@ export function EurcRecovery(){
  }
  if(localStorage.getItem(key)!==raw||await currentWallet(provider)!==wallet)throw Error('Evidence or wallet changed');
  if(matched.length!==1)throw Error('No unique verified destination in recent 2,000 blocks; older or unresolved delivery may exist');
- localStorage.setItem(key,JSON.stringify({...saved,destinationTx:matched[0],destinationObservedAt:Date.now(),recoveryAuthorized:false}));
+ localStorage.setItem(key,JSON.stringify({...saved,...(saved.destinationTx===matched[0]?{}:{settlementEvidence:undefined,settlementVerifiedAt:undefined}),destinationTx:matched[0],destinationObservedAt:Date.now(),recoveryAuthorized:false}));
  window.dispatchEvent(new Event('circle-history-refresh'));
  setSearchStatus('Destination message discovered and independently matched. Final settlement verification remains required.');
  }catch(e){setSearchStatus(e instanceof Error?e.message:'Destination discovery unavailable');}finally{setSearching(false);}
@@ -117,7 +117,7 @@ export function EurcRecovery(){
  if(!/^0x[0-9a-f]{64}$/.test(candidate))throw Error('Enter a valid destination transaction hash');
  const verified=await recoverInterruptedDestination(saved.intent,hash,candidate as Hex,saved.speed);
  if(localStorage.getItem(key)!==raw||await currentWallet(provider)!==wallet)throw Error('Evidence or wallet changed');
- localStorage.setItem(key,JSON.stringify({...saved,destinationTx:verified,destinationObservedAt:Date.now(),recoveryAuthorized:false}));
+ localStorage.setItem(key,JSON.stringify({...saved,...(saved.destinationTx===verified?{}:{settlementEvidence:undefined,settlementVerifiedAt:undefined}),destinationTx:verified,destinationObservedAt:Date.now(),recoveryAuthorized:false}));
  window.dispatchEvent(new Event('circle-history-refresh'));
  setSearchStatus('Destination message independently matched. Final settlement verification remains required.');
  }catch(e){setSearchStatus(e instanceof Error?e.message:'Destination verification unavailable');}finally{setSearching(false);}
@@ -142,7 +142,9 @@ export function EurcRecovery(){
  requireAgreement(observations.map(o=>({intent:o.intent,speed:o.speed})));
  if(await currentWallet(provider)!==wallet)throw Error('Wallet changed');
  const cacheKey='circle-eurc-verified-source-v1:'+wallet.toLowerCase()+':'+domain+':'+hash.toLowerCase();
- localStorage.setItem(cacheKey,JSON.stringify({version:1,sourceTx:hash,blockHash:proof.blockHash,messageHash:proof.messageHash,sourceCallHash:proof.sourceCallHash,intent:proof.intent,speed:proof.speed,verifiedAt:Date.now(),recoveryAuthorized:false}));
+ let previous:any=null;try{previous=JSON.parse(localStorage.getItem(cacheKey)??'null');}catch{/* malformed cache is not evidence */}
+ const same=previous?.version===1&&previous.sourceTx===hash&&previous.blockHash===proof.blockHash&&previous.messageHash===proof.messageHash&&previous.sourceCallHash===proof.sourceCallHash&&previous.speed===proof.speed&&JSON.stringify(previous.intent)===JSON.stringify(proof.intent);
+ localStorage.setItem(cacheKey,JSON.stringify({...(same?previous:{}),version:1,sourceTx:hash,blockHash:proof.blockHash,messageHash:proof.messageHash,sourceCallHash:proof.sourceCallHash,intent:proof.intent,speed:proof.speed,verifiedAt:Date.now(),recoveryAuthorized:false}));
  window.dispatchEvent(new Event('circle-history-refresh'));
  setSearchStatus('Verified original EURC source: '+proof.intent.amount+' EURC · '+proof.speed+' · domain '+domain+' → '+proof.intent.destination+'. Destination settlement and recovery authorization remain pending.');
  }catch(e){setSearchStatus(e instanceof Error?e.message:'Source verification unavailable');}finally{setSearching(false);}
