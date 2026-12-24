@@ -365,3 +365,19 @@ export async function cancelConventional(id:string){
  save(record);return record;
  });
  }
+
+ // Bounded recent discovery. Candidates are not trusted until import verifies the exact burn.
+ export async function discoverConventionalBurns(wallet:Address){
+ const results=await Promise.allSettled([0,6].map(async source=>{
+ const n=documentedUsdcNetwork(source);
+ const heads=await independentRead(source,'discovery head',c=>c.getBlockNumber());
+ const end=heads.reduce((a,b)=>a<b?a:b);
+ const start=end>2000n?end-2000n:0n;
+ const observations=await independentRead(source,'recent wallet burns',async c=>{
+ const logs=await c.getLogs({address:n.token,event:abi[5],args:{from:getAddress(wallet),to:zero},fromBlock:start,toBlock:end});
+ return [...new Set(logs.map(l=>l.transactionHash).filter(isHash))].sort();
+ });
+ return requireAgreement(observations).map(hash=>({source,hash}));
+ }));
+ return {candidates:results.flatMap(r=>r.status==='fulfilled'?r.value:[]),incomplete:results.some(r=>r.status==='rejected')};
+ }
