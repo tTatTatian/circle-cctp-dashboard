@@ -1,3 +1,4 @@
+import {verifyBoundMainnetRecoveryAuthorization} from './mainnetRecoveryAuthorization';
 import {verifyNativeUsdcIdentity} from './usdcTokenIdentity';
 import {missingUsdcSettlementEvidence} from './mainnetUsdcSettlementPolicy';
 import {inspectHistoricalAttestation} from './cctpxHistoricalAttestation';
@@ -15,7 +16,7 @@ import {bindDirectUsdcIntent} from './usdcV2Intent';
 import {documentedMainnetContracts} from './trustedContracts';
 import {validateStablecoinAmount} from './bridgeKit';
 type Input=Parameters<typeof inspectRecovery>[0];
-export async function inspectMainnetTransfer(id:string,input:Input){
+export async function inspectMainnetTransfer(id:string,input:Input,authorization?:{expiresAt:number;signature:Hex}){
  return withRecoveryLock(async()=>{
  const journal=new TransferJournal(window.localStorage,'mainnet');
  const record=journal.list().find(r=>r.id===id);
@@ -31,7 +32,7 @@ export async function inspectMainnetTransfer(id:string,input:Input){
  if(tx.hash.toLowerCase()!==record.sourceTx.toLowerCase()||!tx.blockHash||tx.blockNumber===null)throw new Error('Source transaction identity mismatch');
  const receipt=await input.source.getTransactionReceipt({hash:record.sourceTx as Hex});
  if(receipt.blockHash!==tx.blockHash||receipt.blockNumber!==tx.blockNumber||receipt.transactionHash.toLowerCase()!==record.sourceTx.toLowerCase())throw new Error('Source transaction and receipt mismatch');
- bindDirectUsdcIntent(tx,input.message,{...input.expected,wallet:review.wallet,sourceMessenger:documentedMainnetContracts(route.source).tokenMessenger,destinationMessenger:documentedMainnetContracts(route.destination).tokenMessenger,speed:route.speed});
+ const bound=bindDirectUsdcIntent(tx,input.message,{...input.expected,wallet:review.wallet,sourceMessenger:documentedMainnetContracts(route.source).tokenMessenger,destinationMessenger:documentedMainnetContracts(route.destination).tokenMessenger,speed:route.speed});
  const src=documentedUsdcNetwork(route.source),dst=documentedUsdcNetwork(route.destination);
  const peers=(n:typeof src)=>[...new Map(n.urls.map(url=>[new URL(url).hostname,url])).values()].slice(0,2).map(url=>createPublicClient({transport:http(url,{timeout:60000,retryCount:0,fetchFn:pacedFetch(url)})}));
  const sources=peers(src),destinations=peers(dst);
@@ -52,6 +53,9 @@ export async function inspectMainnetTransfer(id:string,input:Input){
  ...destinations.map(client=>verifyNativeUsdcIdentity(client,dst.domain,identityBlock))
  ]):null;
  if(tokenIdentities&&(tokenIdentities[0].blockHash!==sourceIdentities?.[0].blockHash||tokenIdentities[1].blockHash!==sourceIdentities?.[1].blockHash||tokenIdentities[2].blockHash!==identities[0].blockHash||tokenIdentities[3].blockHash!==identities[1].blockHash))throw Error('Token and transmitter identity block disagreement');
+ const authorizationEvidence=authorization?await verifyBoundMainnetRecoveryAuthorization({
+ sourceDomain:src.domain,destinationDomain:dst.domain,sender:getAddress(review.wallet),recipient:getAddress(review.recipient),burnToken:src.token,destinationToken:dst.token,amount:input.expected.amount
+ },id,record.sourceTx as Hex,authorization.expiresAt,{speed:route.speed,maxFee:bound.maxFee},authorization.signature):null;
  const missingSettlementEvidence=missingUsdcSettlementEvidence({
  sourceFinalized:evidence.source.finalityVerified,
  destinationFinalized:evidence.status==='candidate-settlement-evidence',
@@ -62,7 +66,7 @@ export async function inspectMainnetTransfer(id:string,input:Input){
  historicalAttestationVerified:historical?.every(x=>x.attestationVerified)===true,
  // Trace agreement alone is not independent execution proof.
  transactionPrestateVerified:false,
- tokenIdentityVerified:tokenIdentities?.every(x=>x.identityVerified)===true,intentAuthenticated:false,exactDeliveryVerified:false
+ tokenIdentityVerified:tokenIdentities?.every(x=>x.identityVerified)===true,intentAuthenticated:authorizationEvidence?.inspectionOnly===true,exactDeliveryVerified:false
  });
  const current=journal.list().find(r=>r.id===id);
  if(window.localStorage.getItem('circle-mainnet-intent:'+id)!==raw||JSON.stringify(current)!==JSON.stringify(record))throw Error('Recovery intent or journal changed during inspection');
