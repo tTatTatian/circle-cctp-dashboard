@@ -5,6 +5,10 @@ import {connectBrowserWallet,quoteTestnet} from './walletQuote';
 import {validateStablecoinAmount} from './bridgeKit';
 import {TransferJournal} from './journal';
 import {withRecoveryLock} from './recoveryLock';
+import {createTestnetSubmissionBoundary} from './testnetSubmissionBoundary';
+import {reserveTestnetMintAttempt} from './testnetMintAttempt';
+import {lookupTestnetAttestation} from './attestation';
+import type {Hex} from 'viem';
 export async function executeTestnetUsdc(provider:EIP1193Provider,amount:string,expectedWallet:string,review:{fees:string;createdAt:number;speed:'FAST'|'SLOW'},onProgress:(message:string,hash?:string,chain?:number)=>void=()=>{}){
  const units=validateStablecoinAmount(amount);
  if(units<=0n)throw new Error('Amount must be positive');
@@ -12,24 +16,19 @@ export async function executeTestnetUsdc(provider:EIP1193Provider,amount:string,
  const journal=new TransferJournal(window.localStorage);
  if(journal.outstanding().length)throw new Error('Inspect outstanding transfer before starting another');
  onProgress('Checking wallet and source network…');
- let approvalSent=false;
- let uncertain=false;let broadcast=false;let rejected=false;
- const observed=new Proxy(provider,{get(target,prop){if(prop==='request')return async(args:{method:string;params?:unknown})=>{
- const send=target.request.bind(target) as (args:{method:string;params?:unknown})=>Promise<unknown>;
- const chain=args.method==='eth_sendTransaction'?Number(await send({method:'eth_chainId'})):0;
- const tx=(args.params as [{data?:string;to?:string}]|undefined)?.[0];
- const isApproval=chain===84532&&tx?.to?.toLowerCase()==='0x036cbd53842c5426634e7929541ec2318f3dcf7e'&&['0x095ea7b3','0x39509351'].includes(tx?.data?.slice(0,10)??'');
- if(chain&&approvalSent&&!isApproval){onProgress('Approval submitted — preparing next wallet confirmation…');await new Promise(resolve=>setTimeout(resolve,2000));approvalSent=false;}
- if(args.method==='eth_sendTransaction')onProgress('Awaiting wallet transaction approval…');
- let result:unknown;
- if(chain)uncertain=true;
- try{result=await send(args);}catch(e){if(chain&&(e as {code?:number})?.code===4001){uncertain=false;rejected=true;}throw e;}
- if(chain){broadcast=true;uncertain=false;if(isApproval)approvalSent=true;}
- if(chain&&typeof result==='string'&&/^0x[0-9a-fA-F]{64}$/.test(result))onProgress('Transaction broadcast',result,chain);
- return result;
- };const value=Reflect.get(target,prop,target);return typeof value==='function'?value.bind(target):value;}});
- const wrapped=await switchToBaseSepolia(observed);
- const {address,adapter}=await connectBrowserWallet(wrapped);
+ const id=crypto.randomUUID();
+ const wrapped=await switchToBaseSepolia(provider);
+ const boundary=createTestnetSubmissionBoundary(wrapped,{wallet:expectedWallet,amount:units,speed:review.speed},{
+   attestation:async hash=>{
+    const data=await lookupTestnetAttestation(6,hash,AbortSignal.timeout(15000)) as {messages:{status:string;message:Hex;attestation:Hex}[]};
+    if(data.messages.length!==1||data.messages[0].status!=='complete')throw Error('Fresh Circle attestation unavailable');
+    return data.messages[0];
+   },
+   reserveMint:nonce=>reserveTestnetMintAttempt(window.localStorage,id,nonce),
+   record:(side,hash)=>{journal.recordHash(id,side,hash);},
+   progress:onProgress
+ });
+ const {address,adapter}=await connectBrowserWallet(boundary.provider);
  if(getAddress(address)!==getAddress(expectedWallet))throw new Error('Wallet changed');
  const params={from:{adapter,chain:'Base_Sepolia' as const},to:{adapter,chain:'Ethereum_Sepolia' as const,recipientAddress:getAddress(address)},amount,token:'USDC' as const,config:{transferSpeed:review.speed}};
  onProgress('Rechecking fees…');
@@ -39,22 +38,22 @@ export async function executeTestnetUsdc(provider:EIP1193Provider,amount:string,
  if(JSON.stringify({protocolFees:quote.fees,networkGas:quote.gasFees},(_key,value)=>typeof value==='bigint'?value.toString():value,2)!==review.fees)throw new Error('Fees changed; review a fresh quote');
  const accounts=await wrapped.request({method:'eth_accounts'});
  if(!accounts[0]||getAddress(accounts[0])!==getAddress(expectedWallet)||Number(await wrapped.request({method:'eth_chainId'}))!==84532)throw new Error('Wallet or source network changed');
- const id=crypto.randomUUID();
  window.localStorage.setItem('circle-testnet-intent:'+id,JSON.stringify({wallet:getAddress(address),recipient:getAddress(address),amount,speed:review.speed,source:6,destination:0,asset:'USDC'}));
  journal.create(id);journal.advance(id,'quoted');journal.advance(id,'authorized');journal.advance(id,'submitted');
+ boundary.activate();
  onProgress('Transfer recorded; awaiting wallet approval…');
  const kit=new BridgeKit();
  kit.on('approve',()=>onProgress('Approval step reported by SDK'));
  kit.on('fetchAttestation',()=>onProgress('Attestation step reported by SDK'));
- kit.on('burn',p=>{if(p.values.txHash){journal.recordHash(id,'sourceTx',p.values.txHash);onProgress('Burn reported; awaiting attestation or mint',p.values.txHash,84532);}});
- kit.on('mint',p=>{if(p.values.txHash){journal.recordHash(id,'destinationTx',p.values.txHash);onProgress('Mint reported; settlement verification pending',p.values.txHash,11155111);}});
+ kit.on('burn',()=>onProgress('Burn step reported by SDK — awaiting attestation or mint'));
+ kit.on('mint',()=>onProgress('Mint step reported by SDK — settlement verification pending'));
  try{
  const result=await kit.bridge(params);
  window.localStorage.setItem('circle-testnet-result:'+id,JSON.stringify(result,(_key,value)=>typeof value==='bigint'?value.toString():value));
- journal.advance(id,rejected&&!broadcast&&!uncertain?'cancelled':'recovery-required');
+ journal.advance(id,boundary.canCancel()?'cancelled':'recovery-required');
  return {id,result};
- }catch(error){journal.advance(id,rejected&&!broadcast&&!uncertain?'cancelled':'recovery-required');throw error;}
+ }catch(error){journal.advance(id,boundary.canCancel()?'cancelled':'recovery-required');throw error;}finally{boundary.close();}
  });
 }
-// Not wired to UI. Requires displayed quote and explicit user confirmation before invocation.
+// UI invokes only after a displayed quote and explicit user confirmation.
 // Even successful SDK results require independent settlement inspection.

@@ -54,7 +54,7 @@ export async function recoverTestnetMint(provider:EIP1193Provider,id:string,onPr
  if(await dest.readContract({address:transmitter,abi,functionName:'usedNonces',args:[nonce]})!==0n)throw new Error('Nonce already consumed; inspect destination receipt');
  const rejected=reserveTestnetMintAttempt(window.localStorage,id,nonce);
  const reviewedData=encodeFunctionData({abi,functionName:'receiveMessage',args:[message,attestation]});
- const wallet=createWalletClient({chain:sepolia,transport:custom(onlyReviewedMint(provider,{account,target:transmitter,data:reviewedData},rejected))});
+ const wallet=createWalletClient({chain:sepolia,transport:custom(onlyReviewedMint(provider,{account,target:transmitter,data:reviewedData},rejected,hash=>{journal.recordHash(id,'destinationTx',hash);onProgress('Destination broadcast: '+hash);}))});
  const hash=await wallet.writeContract(simulation.request);
  journal.recordHash(id,'destinationTx',hash);
  onProgress('Destination broadcast: '+hash);
