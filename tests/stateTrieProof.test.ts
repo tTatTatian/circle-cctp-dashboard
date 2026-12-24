@@ -21,3 +21,29 @@ test('reject invalid compact flags and empty extension',()=>{
  assert.throws(()=>verifySecureTrieProof(keccak256(node),key,[node]));
  }
 });
+
+test('verify extension followed by an embedded branch and leaf',()=>{
+ const path=keccak256(key).slice(2);
+ const child=['0x3'+path.slice(63),'0x01'] as Hex[];
+ const branch:Array<Hex|Hex[]>=Array(17).fill('0x');
+ branch[parseInt(path[62],16)]=child;
+ branch[(parseInt(path[62],16)+1)%16]=['0x3'+path.slice(63),'0x02'];
+ const branchRaw=toRlp(branch);
+ assert.ok(branchRaw.length<66);
+ const rootNode=toRlp([('0x00'+path.slice(0,62)) as Hex,branch]);
+ assert.equal(verifySecureTrieProof(keccak256(rootNode),key,[rootNode]),'0x01');
+ assert.equal(verifySecureTrieProof(keccak256(rootNode),'0x1235',[rootNode]),null);
+ assert.throws(()=>verifySecureTrieProof(keccak256(rootNode),key,[rootNode,branchRaw]));
+});
+test('verify hashed branch child and missing branch exclusion',()=>{
+ const path=keccak256(key).slice(2);
+ const child=toRlp([('0x3'+path.slice(1)) as Hex,'0x01']);
+ const branch:Hex[]=Array(17).fill('0x');
+ branch[parseInt(path[0],16)]=keccak256(child);
+ const raw=toRlp(branch), root=keccak256(raw);
+ assert.equal(verifySecureTrieProof(root,key,[raw,child]),'0x01');
+ let absent='0x1235' as Hex;
+ for(let i=0;keccak256(absent)[2]===path[0];i++)absent=('0x'+(0x1236+i).toString(16).padStart(4,'0')) as Hex;
+ assert.equal(verifySecureTrieProof(root,absent,[raw]),null);
+ assert.throws(()=>verifySecureTrieProof(root,key,[raw]));
+});
