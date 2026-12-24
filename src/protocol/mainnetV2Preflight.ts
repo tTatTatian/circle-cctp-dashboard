@@ -4,7 +4,7 @@ import {selectRoute} from './routing';
 import {directBurnAbi,bindDirectUsdcCalldata,type DirectUsdcExpected} from './usdcV2Intent';
 import {discoverUsdcProtocolFees} from './usdcFeeDiscovery';
 type Network=ReturnType<typeof documentedUsdcNetwork>;
-const messengerAbi=parseAbi(['function localMessageTransmitter() view returns (address)','function localMinter() view returns (address)','function messageBodyVersion() view returns (uint32)','function remoteTokenMessengers(uint32) view returns (bytes32)','function getMinFeeAmount(uint256) view returns (uint256)']);
+const messengerAbi=parseAbi(['function localMessageTransmitter() view returns (address)','function localMinter() view returns (address)','function messageBodyVersion() view returns (uint32)','function remoteTokenMessengers(uint32) view returns (bytes32)','function getMinFeeAmount(uint256) view returns (uint256)','function minFee() view returns (uint256)']);
 const transmitterAbi=parseAbi(['function localDomain() view returns (uint32)','function version() view returns (uint32)','function paused() view returns (bool)','function signatureThreshold() view returns (uint256)','function getNumEnabledAttesters() view returns (uint256)']);
 const minterAbi=parseAbi(['function localTokenMessenger() view returns (address)','function getLocalToken(uint32,bytes32) view returns (address)','function paused() view returns (bool)','function burnLimitsPerMessage(address) view returns (uint256)']);
 const tokenAbi=parseAbi(['function decimals() view returns (uint8)','function paused() view returns (bool)','function balanceOf(address) view returns (uint256)','function allowance(address,address) view returns (uint256)']);
