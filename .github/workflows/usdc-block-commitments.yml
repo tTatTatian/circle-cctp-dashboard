@@ -1,0 +1,32 @@
+name: USDC historical block commitments
+on:
+  push:
+    paths:
+      - scripts/usdc-block-commitments.ts
+      - src/protocol/blockCommitmentEvidence.ts
+      - src/protocol/indexedTrieRoot.ts
+      - .github/workflows/usdc-block-commitments.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  commitments:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - run: |
+          set -o pipefail
+          npx --no-install tsx scripts/usdc-block-commitments.ts | tee usdc-block-commitments.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: usdc-block-commitments
+          path: usdc-block-commitments.jsonl
+          if-no-files-found: error
