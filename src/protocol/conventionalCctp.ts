@@ -1,7 +1,7 @@
-import {getAddress,pad,keccak256,parseAbi,encodeFunctionData,decodeFunctionResult,decodeEventLog,formatUnits,toHex,type Address,type Hex,type EIP1193Provider,type PublicClient} from 'viem';
+import {decodeFunctionData,getAddress,pad,keccak256,parseAbi,encodeFunctionData,decodeFunctionResult,decodeEventLog,formatUnits,toHex,type Address,type Hex,type EIP1193Provider,type PublicClient} from 'viem';
 import {documentedUsdcNetwork} from './usdcEvmNetworks';
 import {mainnetDirectBurnPlan,minimumFeeUnits} from './mainnetV2Preflight';
-import {bindDirectUsdcCalldata,bindDirectUsdcIntent} from './usdcV2Intent';
+import {directBurnAbi,bindDirectUsdcCalldata,bindDirectUsdcIntent} from './usdcV2Intent';
 import {inspectCanonicalSourceMessage} from './sourceReceipt';
 import {discoverUsdcProtocolFees} from './usdcFeeDiscovery';
 import {validateStablecoinAmount} from './bridgeKit';
@@ -340,3 +340,28 @@ export async function cancelConventional(id:string){
  r.phase='cancelled';save(r);
  });
 }
+
+ // Import only a canonical successful direct burn belonging to the connected wallet.
+ // Never submit a transaction or infer settlement during import.
+ export async function importConventionalBurn(source:number,hash:Hex,wallet:Address){
+ return withRecoveryLock(async()=>{
+ if(!isHash(hash)||![0,6].includes(source))throw Error('Invalid source network or transaction hash');
+ const existing=conventionalRecords().find(r=>r.sourceHash&&eq(r.sourceHash,hash));
+ if(existing){if(!eq(existing.wallet,wallet))throw Error('Wallet mismatch');return existing;}
+ if(active().length)throw Error('Reconcile existing local transfer before importing another');
+ const src=documentedUsdcNetwork(source);
+ const observations=await independentRead(source,'original burn import',async c=>{
+ const [tx,receipt]=await Promise.all([c.getTransaction({hash}),c.getTransactionReceipt({hash})]);
+ if(!tx.to||!eq(tx.to,src.tokenMessenger)||!eq(tx.from,wallet)||!eq(tx.hash,hash)||tx.value!==0n||receipt.status!=='success'||tx.blockHash!==receipt.blockHash||(await c.getBlock({blockNumber:receipt.blockNumber})).hash!==receipt.blockHash)throw Error('Original successful burn not verified');
+ const {args}=decodeFunctionData({abi:directBurnAbi,data:tx.input});
+ const [units,destination,,,,maxFee,threshold]=args;
+ if(threshold!==1000&&threshold!==2000)throw Error('Unsupported finality threshold');
+ const review:ConventionalReview={source,destination,wallet:getAddress(wallet),amount:formatUnits(units,6),maxFee:String(maxFee),speed:threshold===1000?'FAST':'SLOW',createdAt:0};
+ validateConventionalCalldata(review,'burn',source,tx.to,tx.input);
+ return {review,blockHash:receipt.blockHash};
+ });
+ const {review}=requireAgreement(observations);
+ const record:ConventionalRecord={...review,createdAt:Date.now(),id:crypto.randomUUID(),phase:'mint',sourceHash:hash};
+ save(record);return record;
+ });
+ }
