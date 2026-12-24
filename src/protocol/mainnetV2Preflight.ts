@@ -118,7 +118,9 @@ export async function inspectMainnetV2Route(source:number,destination:number,amo
    const maxFeePerGas=fees.maxFeePerGas;
    if(maxFeePerGas===undefined||maxFeePerGas<=0n||gas<=0n)throw Error('Invalid gas fee estimate');
    const estimatedGasCost=gas*maxFeePerGas;
-   return {balance,allowance,gasBalance,gas,maxFeePerGas,estimatedGasCost,gasAffordable:gasBalance>=estimatedGasCost,callResult:call.data??'0x',simulation:'Exact burn gas estimate succeeded; not broadcast'};
+   // Base charges additional L1 data and potentially operator fees. Until an exact unsigned transaction envelope is available, do not assert total affordability.
+   const additionalFeesUnresolved=source===6;
+   return {balance,allowance,gasBalance,gas,maxFeePerGas,estimatedGasCost,additionalFeesUnresolved,gasAffordable:!additionalFeesUnresolved&&gasBalance>=estimatedGasCost,callResult:call.data??'0x',simulation:'Exact burn gas estimate succeeded; not broadcast'};
   }));
   requireMatchingEndpoint(reads.map(read=>({balance:read.balance,allowance:read.allowance,gasBalance:read.gasBalance,callResult:'callResult' in read?read.callResult:null})));
   const gasAffordable=reads.every(read=>'gasAffordable' in read&&read.gasAffordable===true);
