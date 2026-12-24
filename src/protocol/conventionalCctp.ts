@@ -25,8 +25,9 @@ const receiveAbi=parseAbi(['function localDomain() view returns (uint32)','funct
 const zero='0x0000000000000000000000000000000000000000';
 const eq=(a:string,b:string)=>a.toLowerCase()===b.toLowerCase();
 const isHash=(v:unknown):v is Hex=>typeof v==='string'&&/^0x[0-9a-f]{64}$/i.test(v);
-function assertReview(r:ConventionalReview){
- if(!conventionalUsdcRoute({...r,asset:'USDC',protocol:'CCTP_V2'}))throw Error('Unsupported conventional CCTP route');
+export function conventionalRecoveryRoute(source:number,destination:number){return source!==destination&&[0,1,2,3,6,7].includes(source)&&[0,1,2,3,6,7].includes(destination);}
+function assertReview(r:ConventionalReview,recovery=false){
+ if(!conventionalUsdcRoute({...r,asset:'USDC',protocol:'CCTP_V2'})&&!(recovery&&conventionalRecoveryRoute(r.source,r.destination)&&['FAST','SLOW'].includes(r.speed)))throw Error('Unsupported conventional CCTP route');
  const amount=validateStablecoinAmount(r.amount), wallet=getAddress(r.wallet);
  if(wallet===zero||!/^\d+$/.test(r.maxFee)||BigInt(r.maxFee)>=amount)throw Error('Invalid transfer intent');
  return {amount,wallet,maxFee:BigInt(r.maxFee)};
@@ -75,7 +76,7 @@ export function conventionalRecords(storage:Pick<Storage,'getItem'>=localStorage
  const raw=storage.getItem(key);if(!raw)return [];
  const data=JSON.parse(raw);if(!Array.isArray(data))throw Error('Invalid conventional history');
  for(const r of data){
-  assertReview(r);
+  assertReview(r,isHash(r.sourceHash)&&['mint','settled','cancelled'].includes(r.phase)&&(!r.pending||r.pending==='mint'));
   if(typeof r.id!=='string'||!['approval','burn','mint','settled','cancelled'].includes(r.phase)||r.pending!==undefined&&!['approval','burn','mint'].includes(r.pending)||[r.approvalHash,r.sourceHash,r.mintHash].some(h=>h!==undefined&&!isHash(h)))throw Error('Invalid conventional history');
  }
  if(data.filter(r=>!['settled','cancelled'].includes(r.phase)&&(!r.sourceHash||r.pending)).length>1||new Set(data.map(r=>r.id)).size!==data.length||data.some(r=>r.pending!==undefined&&!Number.isSafeInteger(r.pendingNonce)||r.sourceHash&&r.phase==='approval'||r.mintHash&&!r.sourceHash||r.phase==='settled'&&(!r.sourceHash||!r.mintHash)||r.phase==='cancelled'&&r.pending))throw Error('Inconsistent conventional journal');
@@ -158,7 +159,7 @@ export async function maxConventional(source:number,destination:number,speed:Spe
  return formatUnits(max,6);
 }
 export function validateConventionalCalldata(r:ConventionalReview,kind:'approval'|'burn'|'mint',domain:number,to:Address,data:Hex,mint?:{message:Hex;attestation:Hex}){
- const {amount,wallet,maxFee}=assertReview(r),src=documentedUsdcNetwork(r.source),dst=documentedUsdcNetwork(r.destination);
+ const {amount,wallet,maxFee}=assertReview(r,kind!=='approval'),src=documentedUsdcNetwork(r.source),dst=documentedUsdcNetwork(r.destination);
  if(kind==='approval'){
   if(domain!==r.source||!eq(to,src.token)||!eq(data,encodeFunctionData({abi,functionName:'approve',args:[src.tokenMessenger,amount]})))throw Error('Exact approval calldata mismatch');
  }else if(kind==='burn'){
@@ -170,7 +171,7 @@ export function validateConventionalCalldata(r:ConventionalReview,kind:'approval
 }
 async function send(provider:EIP1193Provider,r:ConventionalRecord,kind:'approval'|'burn'|'mint',domain:number,to:Address,data:Hex,mint?:{message:Hex;attestation:Hex}){
  validateConventionalCalldata(r,kind,domain,to,data,mint);
- const {wallet}=assertReview(r);
+ const {wallet}=assertReview(r,kind==='mint'&&isHash(r.sourceHash));
  await walletOn(provider,wallet,domain);
  const req={account:wallet,to,data,value:0n} as const;
  const observations=await independentRead(domain,'transaction simulation / nonce',async c=>{
@@ -230,7 +231,7 @@ export async function beginConventional(provider:EIP1193Provider,review:Conventi
 }
 async function sourceBound(r:ConventionalRecord,message:Hex){
  if(!r.sourceHash)throw Error('Missing source transaction hash');
- const {amount,wallet,maxFee}=assertReview(r);
+ const {amount,wallet,maxFee}=assertReview(r,true);
  const src=documentedUsdcNetwork(r.source);
  const {expected}=mainnetDirectBurnPlan(r.source,r.destination,wallet,amount,r.speed,maxFee);
  const verified=await independentRead(r.source,'source burn receipt / message',async c=>{
@@ -345,7 +346,7 @@ export async function cancelConventional(id:string){
  // Never submit a transaction or infer settlement during import.
  export async function importConventionalBurn(source:number,hash:Hex,wallet:Address){
  return withRecoveryLock(async()=>{
- if(!isHash(hash)||![0,6].includes(source))throw Error('Invalid source network or transaction hash');
+ if(!isHash(hash)||![0,1,2,3,6,7].includes(source))throw Error('Invalid source network or transaction hash');
  const existing=conventionalRecords().find(r=>r.sourceHash&&eq(r.sourceHash,hash));
  if(existing){if(!eq(existing.wallet,wallet))throw Error('Wallet mismatch');return existing;}
  if(active().some(r=>r.pending||!r.sourceHash))throw Error('Reconcile unresolved wallet submission before importing another');
