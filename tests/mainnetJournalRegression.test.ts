@@ -32,3 +32,10 @@ test('mainnet transaction hash already owned by another record is rejected; case
  journal.create('third');for(const state of ['quoted','authorized','submitted'] as const)journal.advance('third',state);
  assert.throws(()=>journal.recordHash('third','sourceTx','0x'+'A'.repeat(64)),/another mainnet record/);assert.equal(journal.list().find(r=>r.id==='third')?.sourceTx,undefined);
 });
+
+test('reload after source submission preserves unresolved identity and blocks generic settlement',()=>{
+ const data=new Map<string,string>();const storage={getItem:(k:string)=>data.get(k)??null,setItem:(k:string,v:string)=>{data.set(k,v);}};
+ const original=new TransferJournal(storage,'mainnet');original.create('interrupted');for(const state of ['quoted','authorized','submitted'] as const)original.advance('interrupted',state);original.recordHash('interrupted','sourceTx',src);
+ const restored=new TransferJournal(storage,'mainnet');assert.equal(restored.outstanding().length,1);assert.equal(restored.outstanding()[0].sourceTx,src);assert.equal(restored.outstanding()[0].destinationTx,undefined);assert.throws(()=>restored.advance('interrupted','settled'));assert.throws(()=>restored.recordHash('interrupted','sourceTx',dst));restored.advance('interrupted','recovery-required');
+ const resumed=new TransferJournal(storage,'mainnet');assert.equal(resumed.outstanding()[0].state,'recovery-required');resumed.recordHash('interrupted','destinationTx',dst);resumed.advance('interrupted','delivered');assert.equal(new TransferJournal(storage,'mainnet').outstanding().length,1);
+});
