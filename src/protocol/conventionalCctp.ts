@@ -1,12 +1,13 @@
-import {createPublicClient,http,getAddress,pad,parseAbi,encodeFunctionData,decodeFunctionResult,decodeEventLog,formatUnits,toHex,type Address,type Hex,type EIP1193Provider,type PublicClient} from 'viem';
+import {createPublicClient,http,getAddress,pad,keccak256,parseAbi,encodeFunctionData,decodeFunctionResult,decodeEventLog,formatUnits,toHex,type Address,type Hex,type EIP1193Provider,type PublicClient} from 'viem';
 import {documentedUsdcNetwork} from './usdcEvmNetworks';
-import {mainnetDirectBurnPlan,minimumFeeUnits} from './mainnetV2Preflight';
+import {mainnetDirectBurnPlan,minimumFeeUnits,isPublicRpcUnavailable} from './mainnetV2Preflight';
 import {bindDirectUsdcCalldata,bindDirectUsdcIntent} from './usdcV2Intent';
 import {inspectCanonicalSourceMessage} from './sourceReceipt';
 import {discoverUsdcProtocolFees} from './usdcFeeDiscovery';
 import {validateStablecoinAmount} from './bridgeKit';
 import {withRecoveryLock} from './recoveryLock';
 import {TransferJournal} from './journal';
+import {pacedFetch} from './cctpxDestinationRpc';
 import {inspectAttesters} from './attesterConfig';
 import {verifyAttesterSignatures} from './attesterVerification';
 import type {ExecutionRoute} from './executionCapabilities';
@@ -15,12 +16,12 @@ export function conventionalUsdcRoute(route:ExecutionRoute){
  return route.asset==='USDC'&&route.protocol==='CCTP_V2'&&((route.source===6&&route.destination===0)||(route.source===0&&route.destination===6))&&(route.speed==='SLOW'||route.speed==='FAST');
 }
 export type ConventionalReview={source:number;destination:number;speed:Speed;wallet:Address;amount:string;maxFee:string;createdAt:number};
-export type ConventionalRecord=ConventionalReview&{id:string;phase:'approval'|'burn'|'mint'|'settled'|'cancelled';approvalHash?:Hex;sourceHash?:Hex;mintHash?:Hex;pending?:'approval'|'burn'|'mint';pendingNonce?:number;};
+export type ConventionalRecord=ConventionalReview&{id:string;phase:'approval'|'burn'|'mint'|'settled'|'cancelled';approvalHash?:Hex;sourceHash?:Hex;mintHash?:Hex;pending?:'approval'|'burn'|'mint';pendingNonce?:number;mintMessage?:Hex;mintAttestation?:Hex;};
 const key='circle-conventional-usdc-v1';
 const abi=parseAbi(['function decimals() view returns (uint8)','function paused() view returns (bool)','function balanceOf(address) view returns (uint256)','function allowance(address,address) view returns (uint256)','function approve(address,uint256) returns (bool)','event Transfer(address indexed from,address indexed to,uint256 value)']);
-const messengerAbi=parseAbi(['function getMinFeeAmount(uint256) view returns (uint256)','function localMinter() view returns (address)','function localMessageTransmitter() view returns (address)','function remoteTokenMessengers(uint32) view returns (bytes32)']);
-const minterAbi=parseAbi(['function burnLimitsPerMessage(address) view returns (uint256)','function getLocalToken(uint32,bytes32) view returns (address)','function paused() view returns (bool)']);
-const receiveAbi=parseAbi(['function localDomain() view returns (uint32)','function paused() view returns (bool)','function receiveMessage(bytes,bytes) returns (bool)','function usedNonces(bytes32) view returns (uint256)']);
+const messengerAbi=parseAbi(['function getMinFeeAmount(uint256) view returns (uint256)','function localMinter() view returns (address)','function localMessageTransmitter() view returns (address)','function messageBodyVersion() view returns (uint32)','function remoteTokenMessengers(uint32) view returns (bytes32)']);
+const minterAbi=parseAbi(['function burnLimitsPerMessage(address) view returns (uint256)','function getLocalToken(uint32,bytes32) view returns (address)','function localTokenMessenger() view returns (address)','function paused() view returns (bool)']);
+const receiveAbi=parseAbi(['function localDomain() view returns (uint32)','function version() view returns (uint32)','function paused() view returns (bool)','function receiveMessage(bytes,bytes) returns (bool)','function usedNonces(bytes32) view returns (uint256)']);
 const zero='0x0000000000000000000000000000000000000000';
 const eq=(a:string,b:string)=>a.toLowerCase()===b.toLowerCase();
 const isHash=(v:unknown):v is Hex=>typeof v==='string'&&/^0x[0-9a-f]{64}$/i.test(v);
@@ -35,9 +36,10 @@ async function peers(domain:number):Promise<PublicClient[]>{
  const n=documentedUsdcNetwork(domain);
  const urls=[...new Map(n.urls.map(url=>[new URL(url).hostname,url])).values()];
  if(urls.length<2)throw Error('Independent RPC verification unavailable');
- const clients=urls.slice(0,2).map(url=>createPublicClient({transport:http(url,{timeout:20000,retryCount:0})}));
- const ids=await Promise.all(clients.map(c=>c.getChainId()));
- if(ids.some(id=>id!==n.chainId))throw Error('Independent RPC chain ID mismatch');
+ const candidates=urls.map(url=>createPublicClient({transport:http(url,{timeout:60000,retryCount:0,fetchFn:pacedFetch(url)})}));
+ const online=await Promise.all(candidates.map(async c=>{try{if(await c.getChainId()!==n.chainId)throw Error('Independent RPC chain ID mismatch');return c;}catch(e){if(isPublicRpcUnavailable(e))return null;throw e;}}));
+ const clients=online.filter(c=>c!==null).slice(0,2);
+ if(clients.length!==2)throw Error('Two independent RPCs must be available');
  return clients;
 }
 const min=(xs:bigint[])=>xs.reduce((a,b)=>a<b?a:b);
@@ -47,7 +49,7 @@ export function requireAgreement<T>(xs:T[]):T{
 }
 async function inspectEndpoint(c:PublicClient,domain:number,remoteDomain:number,wallet:Address){
  const n=documentedUsdcNetwork(domain),remote=documentedUsdcNetwork(remoteDomain);
- const [tokenCode,messengerCode,transmitterCode,minterCode,localDomain,remoteMessenger,localToken,minter,transmitter,decimals,tokenPaused,minterPaused,transmitterPaused,balance,gas,limit]=await Promise.all([
+ const [tokenCode,messengerCode,transmitterCode,minterCode,localDomain,remoteMessenger,localToken,minter,transmitter,decimals,tokenPaused,minterPaused,transmitterPaused,balance,gas,limit,version,bodyVersion,localMessenger]=await Promise.all([
  c.getBytecode({address:n.token}),c.getBytecode({address:n.tokenMessenger}),c.getBytecode({address:n.messageTransmitter}),c.getBytecode({address:n.tokenMinter}),
  c.readContract({address:n.messageTransmitter,abi:receiveAbi,functionName:'localDomain'}),
  c.readContract({address:n.tokenMessenger,abi:messengerAbi,functionName:'remoteTokenMessengers',args:[remoteDomain]}),
@@ -60,10 +62,22 @@ async function inspectEndpoint(c:PublicClient,domain:number,remoteDomain:number,
  c.readContract({address:n.messageTransmitter,abi:receiveAbi,functionName:'paused'}),
  c.readContract({address:n.token,abi,functionName:'balanceOf',args:[wallet]}),
  c.getBalance({address:wallet}),
- c.readContract({address:n.tokenMinter,abi:minterAbi,functionName:'burnLimitsPerMessage',args:[n.token]})
+ c.readContract({address:n.tokenMinter,abi:minterAbi,functionName:'burnLimitsPerMessage',args:[n.token]}),
+ c.readContract({address:n.messageTransmitter,abi:receiveAbi,functionName:'version'}),
+ c.readContract({address:n.tokenMessenger,abi:messengerAbi,functionName:'messageBodyVersion'}),
+ c.readContract({address:n.tokenMinter,abi:minterAbi,functionName:'localTokenMessenger'})
  ] as const);
- if([tokenCode,messengerCode,transmitterCode,minterCode].some(x=>!x||x==='0x')||localDomain!==domain||!eq(remoteMessenger,pad(remote.tokenMessenger,{size:32}))||!eq(localToken,n.token)||!eq(minter,n.tokenMinter)||!eq(transmitter,n.messageTransmitter)||decimals!==6||tokenPaused||minterPaused||transmitterPaused)throw Error('Circle endpoint identity, domain or pause verification failed');
- return {balance,gas,limit};
+ if([tokenCode,messengerCode,transmitterCode,minterCode].some(x=>!x||x==='0x')||localDomain!==domain||version!==1||bodyVersion!==1||!eq(localMessenger,n.tokenMessenger)||!eq(remoteMessenger,pad(remote.tokenMessenger,{size:32}))||!eq(localToken,n.token)||!eq(minter,n.tokenMinter)||!eq(transmitter,n.messageTransmitter)||decimals!==6||tokenPaused||minterPaused||transmitterPaused)throw Error('Circle endpoint identity, domain or pause verification failed');
+ const slot='0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc';
+ const implementations=await Promise.all([n.tokenMessenger,n.messageTransmitter].map(async address=>{
+  const raw=await c.getStorageAt({address,slot});
+  if(!raw||!/^0x0{24}[0-9a-f]{40}$/i.test(raw)||BigInt(raw)===0n)throw Error('Circle proxy implementation unavailable');
+  const implementation=getAddress('0x'+raw.slice(-40)),code=await c.getBytecode({address:implementation});
+  if(!code||code==='0x')throw Error('Circle implementation code unavailable');
+  return {implementation,codeHash:keccak256(code)};
+ }));
+ return {balance,gas,limit,fingerprints:{codes:[tokenCode!,messengerCode!,transmitterCode!,minterCode!].map(code=>keccak256(code)),implementations}};
+
 }
 export function conventionalRecords():ConventionalRecord[]{
  const raw=localStorage.getItem(key);if(!raw)return [];
@@ -105,6 +119,7 @@ export async function quoteConventional(source:number,destination:number,speed:S
  const src=documentedUsdcNetwork(source);
  const [sourcePeers,destinationPeers,feeInfo]=await Promise.all([peers(source),peers(destination),discoverUsdcProtocolFees(source,destination)]);
  const [sourceReads,destinationReads]=await Promise.all([Promise.all(sourcePeers.map(c=>inspectEndpoint(c,source,destination,wallet))),Promise.all(destinationPeers.map(c=>inspectEndpoint(c,destination,source,wallet)))]);
+ requireAgreement(sourceReads.map(r=>r.fingerprints));requireAgreement(destinationReads.map(r=>r.fingerprints));
  if(units>min(sourceReads.map(x=>x.balance))||units>min(sourceReads.map(x=>x.limit)))throw Error('Amount exceeds wallet balance or Circle per-message burn limit');
  if(sourceReads.some(x=>x.gas===0n)||destinationReads.some(x=>x.gas===0n))throw Error('Native ETH required on both chains for wallet gas');
  const fee=speed==='FAST'?feeInfo.fast:feeInfo.standard;
@@ -120,6 +135,7 @@ export async function quoteConventional(source:number,destination:number,speed:S
 export async function maxConventional(source:number,destination:number,speed:Speed,wallet:Address){
  if(!conventionalUsdcRoute({asset:'USDC',protocol:'CCTP_V2',source,destination,speed}))throw Error('Unsupported route');
  const reads=await Promise.all((await peers(source)).map(c=>inspectEndpoint(c,source,destination,wallet)));
+ requireAgreement(reads.map(r=>r.fingerprints));
  let max=min(reads.flatMap(r=>[r.balance,r.limit]));
  if(speed==='FAST'){const allowance=await fastAllowance();if(allowance<max)max=allowance;}
  return formatUnits(max,6);
@@ -150,9 +166,9 @@ async function send(provider:EIP1193Provider,r:ConventionalRecord,kind:'approval
  const {nonce}=requireAgreement(observations);
  await walletOn(provider,wallet,domain);
  validateConventionalCalldata(r,kind,domain,to,data,mint);
- r.pending=kind;r.pendingNonce=nonce;save(r);
+ r.pending=kind;r.pendingNonce=nonce;if(kind==='mint'&&mint){r.mintMessage=mint.message;r.mintAttestation=mint.attestation;}save(r);
  try{
- const hash=await provider.request({method:'eth_sendTransaction',params:[{from:wallet,to,data,value:'0x0',nonce:toHex(nonce)}]});
+ const hash=await provider.request({method:'eth_sendTransaction',params:[{from:wallet,to,data,value:'0x0',nonce:toHex(nonce),chainId:toHex(documentedUsdcNetwork(domain).chainId)}]});
  if(!isHash(hash))throw Error('Wallet returned no transaction hash; inspect wallet history');
  if(kind==='approval')r.approvalHash=hash;
  else if(kind==='burn'){r.sourceHash=hash;r.phase='mint';}
@@ -196,16 +212,11 @@ export async function beginConventional(provider:EIP1193Provider,review:Conventi
  save(r);return sourceStep(provider,r);
  });
 }
-async function attested(r:ConventionalRecord){
+async function sourceBound(r:ConventionalRecord,message:Hex){
  if(!r.sourceHash)throw Error('Missing source transaction hash');
  const {amount,wallet,maxFee}=assertReview(r);
- const src=documentedUsdcNetwork(r.source),dst=documentedUsdcNetwork(r.destination),clients=await peers(r.source);
+ const src=documentedUsdcNetwork(r.source),clients=await peers(r.source);
  const {expected}=mainnetDirectBurnPlan(r.source,r.destination,wallet,amount,r.speed,maxFee);
- const response=await fetch('https://iris-api.circle.com/v2/messages/'+r.source+'?transactionHash='+r.sourceHash,{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)});
- if(!response.ok)throw Error('Circle attestation is not ready');
- const data=await response.json(),item=data?.messages?.[0];
- if(!Array.isArray(data.messages)||data.messages.length!==1||item.status!=='complete'||typeof item.message!=='string'||typeof item.attestation!=='string'||!/^0x(?:[0-9a-f]{2})+$/i.test(item.message)||!/^0x(?:[0-9a-f]{2})+$/i.test(item.attestation))throw Error('Waiting for a unique complete attestation from Circle');
- const message=item.message as Hex,attestation=item.attestation as Hex;
  const verified=await Promise.all(clients.map(async c=>{
   const original=await c.getTransaction({hash:r.sourceHash!});
   if(original.value!==0n||!eq(original.hash,r.sourceHash!))throw Error('Source transaction mismatch');
@@ -218,12 +229,30 @@ async function attested(r:ConventionalRecord){
   return {proof,blockHash:receipt.blockHash,logIndex:canonical.logIndex};
  }));
  const {proof}=requireAgreement(verified);
+ return {proof,amount,wallet};
+}
+async function recordedMint(r:ConventionalRecord){
+ if(!r.mintMessage||!r.mintAttestation||!/^0x(?:[0-9a-f]{2})+$/i.test(r.mintMessage)||!/^0x(?:[0-9a-f]{2})+$/i.test(r.mintAttestation))throw Error('Missing reserved mint message and attestation');
+ // Successful canonical receiveMessage independently proves historical signature
+ // acceptance on-chain; do not require that a later Iris API response be identical.
+ const bound=await sourceBound(r,r.mintMessage);
+ return {message:r.mintMessage,attestation:r.mintAttestation,...bound};
+}
+async function attested(r:ConventionalRecord){
+ if(!r.sourceHash)throw Error('Missing source transaction hash');
+ const response=await fetch('https://iris-api.circle.com/v2/messages/'+r.source+'?transactionHash='+r.sourceHash,{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)});
+ if(!response.ok)throw Error('Circle attestation is not ready');
+ const data=await response.json(),item=data?.messages?.[0];
+ if(!Array.isArray(data.messages)||data.messages.length!==1||item.status!=='complete'||typeof item.message!=='string'||typeof item.attestation!=='string'||!/^0x(?:[0-9a-f]{2})+$/i.test(item.message)||!/^0x(?:[0-9a-f]{2})+$/i.test(item.attestation))throw Error('Waiting for a unique complete attestation from Circle');
+ const message=item.message as Hex,attestation=item.attestation as Hex;
+ const {proof,amount,wallet}=await sourceBound(r,message);
+ const dst=documentedUsdcNetwork(r.destination);
  // Verify Circle signatures against on-chain enabled attesters on both independent destination RPCs.
  const configs=await Promise.all((await peers(r.destination)).map(async c=>{
-  await inspectEndpoint(c,r.destination,r.source,wallet);
+  const endpoint=await inspectEndpoint(c,r.destination,r.source,wallet);
   const config=await inspectAttesters(c,dst.messageTransmitter,dst.chainId);
   const signers=await verifyAttesterSignatures(message,attestation,config.enabled,config.threshold);
-  return {threshold:config.threshold,enabled:[...config.enabled].sort(),signers};
+  return {fingerprints:endpoint.fingerprints,threshold:config.threshold,enabled:[...config.enabled].sort(),signers};
  }));
  requireAgreement(configs);
  return {message,attestation,proof,amount,wallet};
@@ -241,7 +270,7 @@ export async function continueConventional(provider:EIP1193Provider,id:string){
  })));
  if(sourceState.status==='reverted'){r.phase='cancelled';save(r);return 'Burn reverted and independently finalized; no USDC was burned.';}
  const dst=documentedUsdcNetwork(r.destination),clients=await peers(r.destination);
- const {message,attestation,proof,amount,wallet}=await attested(r);
+ const {message,attestation,proof,amount,wallet}=r.mintHash?await recordedMint(r):await attested(r);
  const used=requireAgreement(await Promise.all(clients.map(c=>c.readContract({address:dst.messageTransmitter,abi:receiveAbi,functionName:'usedNonces',args:[proof.nonce as Hex]}))));
  if(r.mintHash){
   const evidence=await Promise.all(clients.map(async c=>{
@@ -260,7 +289,7 @@ export async function continueConventional(provider:EIP1193Provider,id:string){
    return {status:'success',blockHash:receipt.blockHash,received:transfers[0].toString()};
   }));
   const receipt=requireAgreement(evidence);
-  if(receipt.status==='reverted'){delete r.mintHash;save(r);return 'Mint reverted; review and retry the same burn.';}
+  if(receipt.status==='reverted'){delete r.mintHash;delete r.mintMessage;delete r.mintAttestation;save(r);return 'Mint reverted; review and retry the same burn.';}
   r.phase='settled';save(r);return 'USDC minted; both RPCs confirmed destination receipt and nonce.';
  }
  if(used!==0n)throw Error('Message nonce already consumed; verify destination transaction; do not mint again');
@@ -274,7 +303,7 @@ export async function recoverConventionalHash(id:string,hash:Hex){
  const r=active().find(x=>x.id===id);
  if(!r||!r.pending||!Number.isSafeInteger(r.pendingNonce)||!isHash(hash))throw Error('No unresolved wallet request or invalid transaction hash');
  const kind=r.pending,domain=kind==='mint'?r.destination:r.source;
- const mint=kind==='mint'?await attested(r):undefined;
+ const mint=kind==='mint'?await recordedMint(r):undefined;
  const observations=await Promise.all((await peers(domain)).map(async c=>{
   const tx=await c.getTransaction({hash});
   if(!tx.to||!eq(tx.from,r.wallet)||tx.nonce!==r.pendingNonce||tx.value!==0n||!eq(tx.hash,hash))throw Error('Transaction differs from reserved wallet request');
