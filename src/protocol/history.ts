@@ -1,6 +1,7 @@
 import {TransferJournal,type JournalStorage} from './journal';
+import {conventionalRecords} from './conventionalCctp';
 import type {TransferRecord} from './lifecycle';
-export type HistoryRecord=TransferRecord&{environment:'testnet'|'mainnet';asset:'USDC'|'EURC'|'Unknown';protocol?:string};
+export type HistoryRecord=TransferRecord&{environment:'testnet'|'mainnet';asset:'USDC'|'EURC'|'Unknown';protocol?:string;adapter?:'conventional';source?:number;destination?:number;amount?:string;speed?:string;wallet?:string};
 export function readUnifiedHistory(storage:JournalStorage){
  const records:HistoryRecord[]=[];const errors:string[]=[];
  for(const environment of ['testnet','mainnet'] as const){
@@ -16,5 +17,11 @@ export function readUnifiedHistory(storage:JournalStorage){
    }
   }catch{errors.push(environment+' journal unavailable; preserve local data for manual recovery.');}
  }
+ try{
+ for(const r of conventionalRecords(storage)){
+ const state:TransferRecord['state']=r.phase==='settled'?'settled':r.phase==='cancelled'?'cancelled':r.pending?'recovery-required':r.sourceHash?'submitted':'authorized';
+ records.push({id:r.id,state,environment:'mainnet',asset:'USDC',protocol:'CCTP_V2',adapter:'conventional',source:r.source,destination:r.destination,amount:r.amount,speed:r.speed,wallet:r.wallet,sourceTx:r.sourceHash,destinationTx:r.mintHash});
+ }
+ }catch{errors.push('Conventional journal unavailable; preserve local data.');}
  return {records,errors};
 }
