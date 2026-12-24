@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {encodeFunctionData,parseAbi,getAddress,pad,type Hex} from 'viem';
-import {conventionalUsdcRoute,validateConventionalCalldata,requireAgreement,type ConventionalReview} from '../src/protocol/conventionalCctp';
+import {conventionalUsdcRoute,conventionalRecoveryRoute,conventionalRecords,validateConventionalCalldata,requireAgreement,type ConventionalReview} from '../src/protocol/conventionalCctp';
 import {mainnetDirectBurnPlan} from '../src/protocol/mainnetV2Preflight';
 import {documentedUsdcNetwork} from '../src/protocol/usdcEvmNetworks';
 import {directBurnAbi} from '../src/protocol/usdcV2Intent';
@@ -41,4 +41,20 @@ test('independent critical reads must agree; never silently fall back',()=>{
  assert.throws(()=>requireAgreement([1n,2n]));
  assert.throws(()=>requireAgreement([1n]));
  assert.throws(()=>requireAgreement([{nonce:1,hash:'a'},{nonce:1,hash:'b'}]));
+});
+
+test('six-network recovery scope does not expand new transfer permissions',()=>{
+ const domains=[0,1,2,3,6,7];
+ for(const source of domains)for(const destination of domains){
+ assert.equal(conventionalRecoveryRoute(source,destination),source!==destination);
+ assert.equal(conventionalUsdcRoute({asset:'USDC',protocol:'CCTP_V2',source,destination,speed:'SLOW'}),(source===0&&destination===6)||(source===6&&destination===0));
+ }
+ assert.equal(conventionalRecoveryRoute(10,6),false);
+ assert.equal(conventionalRecoveryRoute(6,10),false);
+});
+test('additional network history requires original burn hash and cannot resume source submission',()=>{
+ const record={...review,source:7,destination:6,id:'recovery',phase:'mint',sourceHash:'0x'+'a'.repeat(64)};
+ const read=(r:unknown)=>conventionalRecords({getItem:()=>JSON.stringify([r])});
+ assert.equal(read(record).length,1);
+ for(const invalid of [{...record,sourceHash:undefined},{...record,phase:'approval'},{...record,phase:'burn'},{...record,pending:'burn',pendingNonce:1},{...record,source:10}])assert.throws(()=>read(invalid));
 });

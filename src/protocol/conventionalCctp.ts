@@ -1,7 +1,7 @@
-import {getAddress,pad,keccak256,parseAbi,encodeFunctionData,decodeFunctionResult,decodeEventLog,formatUnits,toHex,type Address,type Hex,type EIP1193Provider,type PublicClient} from 'viem';
+import {decodeFunctionData,getAddress,pad,keccak256,parseAbi,encodeFunctionData,decodeFunctionResult,decodeEventLog,formatUnits,toHex,type Address,type Hex,type EIP1193Provider,type PublicClient} from 'viem';
 import {documentedUsdcNetwork} from './usdcEvmNetworks';
 import {mainnetDirectBurnPlan,minimumFeeUnits} from './mainnetV2Preflight';
-import {bindDirectUsdcCalldata,bindDirectUsdcIntent} from './usdcV2Intent';
+import {directBurnAbi,bindDirectUsdcCalldata,bindDirectUsdcIntent} from './usdcV2Intent';
 import {inspectCanonicalSourceMessage} from './sourceReceipt';
 import {discoverUsdcProtocolFees} from './usdcFeeDiscovery';
 import {validateStablecoinAmount} from './bridgeKit';
@@ -25,8 +25,9 @@ const receiveAbi=parseAbi(['function localDomain() view returns (uint32)','funct
 const zero='0x0000000000000000000000000000000000000000';
 const eq=(a:string,b:string)=>a.toLowerCase()===b.toLowerCase();
 const isHash=(v:unknown):v is Hex=>typeof v==='string'&&/^0x[0-9a-f]{64}$/i.test(v);
-function assertReview(r:ConventionalReview){
- if(!conventionalUsdcRoute({...r,asset:'USDC',protocol:'CCTP_V2'}))throw Error('Unsupported conventional CCTP route');
+export function conventionalRecoveryRoute(source:number,destination:number){return source!==destination&&[0,1,2,3,6,7].includes(source)&&[0,1,2,3,6,7].includes(destination);}
+function assertReview(r:ConventionalReview,recovery=false){
+ if(!conventionalUsdcRoute({...r,asset:'USDC',protocol:'CCTP_V2'})&&!(recovery&&conventionalRecoveryRoute(r.source,r.destination)&&['FAST','SLOW'].includes(r.speed)))throw Error('Unsupported conventional CCTP route');
  const amount=validateStablecoinAmount(r.amount), wallet=getAddress(r.wallet);
  if(wallet===zero||!/^\d+$/.test(r.maxFee)||BigInt(r.maxFee)>=amount)throw Error('Invalid transfer intent');
  return {amount,wallet,maxFee:BigInt(r.maxFee)};
@@ -71,14 +72,14 @@ async function inspectEndpoint(c:PublicClient,domain:number,remoteDomain:number,
  return {balance,gas,limit,onchainFee,fingerprints:{codes:[tokenCode!,messengerCode!,transmitterCode!,minterCode!].map(code=>keccak256(code)),implementations}};
 
 }
-export function conventionalRecords():ConventionalRecord[]{
- const raw=localStorage.getItem(key);if(!raw)return [];
+export function conventionalRecords(storage:Pick<Storage,'getItem'>=localStorage):ConventionalRecord[]{
+ const raw=storage.getItem(key);if(!raw)return [];
  const data=JSON.parse(raw);if(!Array.isArray(data))throw Error('Invalid conventional history');
  for(const r of data){
-  assertReview(r);
+  assertReview(r,isHash(r.sourceHash)&&['mint','settled','cancelled'].includes(r.phase)&&(!r.pending||r.pending==='mint'));
   if(typeof r.id!=='string'||!['approval','burn','mint','settled','cancelled'].includes(r.phase)||r.pending!==undefined&&!['approval','burn','mint'].includes(r.pending)||[r.approvalHash,r.sourceHash,r.mintHash].some(h=>h!==undefined&&!isHash(h)))throw Error('Invalid conventional history');
  }
- if(data.filter(r=>!['settled','cancelled'].includes(r.phase)).length>1||new Set(data.map(r=>r.id)).size!==data.length||data.some(r=>r.pending!==undefined&&!Number.isSafeInteger(r.pendingNonce)||r.sourceHash&&r.phase==='approval'||r.mintHash&&!r.sourceHash||r.phase==='settled'&&(!r.sourceHash||!r.mintHash)||r.phase==='cancelled'&&r.pending))throw Error('Inconsistent conventional journal');
+ if(data.filter(r=>!['settled','cancelled'].includes(r.phase)&&(!r.sourceHash||r.pending)).length>1||new Set(data.map(r=>r.id)).size!==data.length||data.some(r=>r.pending!==undefined&&!Number.isSafeInteger(r.pendingNonce)||r.sourceHash&&r.phase==='approval'||r.mintHash&&!r.sourceHash||r.phase==='settled'&&(!r.sourceHash||!r.mintHash)||r.phase==='cancelled'&&r.pending))throw Error('Inconsistent conventional journal');
  const hashes=data.flatMap(r=>[r.approvalHash,r.sourceHash,r.mintHash].filter(Boolean).map((h:string)=>h.toLowerCase()));
  if(new Set(hashes).size!==hashes.length)throw Error('Duplicate transaction hash in conventional history');
  return data;
@@ -128,6 +129,15 @@ export async function quoteConventional(source:number,destination:number,speed:S
  return {...draft,maxFee:maxFee.toString(),createdAt:Date.now()};
 }
 // Same full route checks as review, but with no wallet and no funding movement.
+export async function probeRecoveryRoute(source:number,destination:number){
+ if(!conventionalRecoveryRoute(source,destination))throw Error('Unsupported recovery route');
+ const [src,dst]=await Promise.all([
+ independentRead(source,'recovery source identity',c=>inspectEndpoint(c,source,destination,zero)),
+ independentRead(destination,'recovery destination identity',c=>inspectEndpoint(c,destination,source,zero))
+ ]);
+ requireAgreement(src.map(r=>r.fingerprints));requireAgreement(dst.map(r=>r.fingerprints));
+ return {source,destination,status:'Independent contract identity checks passed',executionAuthorized:false};
+}
 export async function probeConventionalRoute(source:number,destination:number){
  if(!conventionalUsdcRoute({asset:'USDC',protocol:'CCTP_V2',source,destination,speed:'SLOW'}))throw Error('Unsupported route');
  const start=Date.now();
@@ -158,7 +168,7 @@ export async function maxConventional(source:number,destination:number,speed:Spe
  return formatUnits(max,6);
 }
 export function validateConventionalCalldata(r:ConventionalReview,kind:'approval'|'burn'|'mint',domain:number,to:Address,data:Hex,mint?:{message:Hex;attestation:Hex}){
- const {amount,wallet,maxFee}=assertReview(r),src=documentedUsdcNetwork(r.source),dst=documentedUsdcNetwork(r.destination);
+ const {amount,wallet,maxFee}=assertReview(r,kind!=='approval'),src=documentedUsdcNetwork(r.source),dst=documentedUsdcNetwork(r.destination);
  if(kind==='approval'){
   if(domain!==r.source||!eq(to,src.token)||!eq(data,encodeFunctionData({abi,functionName:'approve',args:[src.tokenMessenger,amount]})))throw Error('Exact approval calldata mismatch');
  }else if(kind==='burn'){
@@ -170,7 +180,7 @@ export function validateConventionalCalldata(r:ConventionalReview,kind:'approval
 }
 async function send(provider:EIP1193Provider,r:ConventionalRecord,kind:'approval'|'burn'|'mint',domain:number,to:Address,data:Hex,mint?:{message:Hex;attestation:Hex}){
  validateConventionalCalldata(r,kind,domain,to,data,mint);
- const {wallet}=assertReview(r);
+ const {wallet}=assertReview(r,kind==='mint'&&isHash(r.sourceHash));
  await walletOn(provider,wallet,domain);
  const req={account:wallet,to,data,value:0n} as const;
  const observations=await independentRead(domain,'transaction simulation / nonce',async c=>{
@@ -230,7 +240,7 @@ export async function beginConventional(provider:EIP1193Provider,review:Conventi
 }
 async function sourceBound(r:ConventionalRecord,message:Hex){
  if(!r.sourceHash)throw Error('Missing source transaction hash');
- const {amount,wallet,maxFee}=assertReview(r);
+ const {amount,wallet,maxFee}=assertReview(r,true);
  const src=documentedUsdcNetwork(r.source);
  const {expected}=mainnetDirectBurnPlan(r.source,r.destination,wallet,amount,r.speed,maxFee);
  const verified=await independentRead(r.source,'source burn receipt / message',async c=>{
@@ -340,3 +350,113 @@ export async function cancelConventional(id:string){
  r.phase='cancelled';save(r);
  });
 }
+
+ // Import only a canonical successful direct burn belonging to the connected wallet.
+ // Never submit a transaction or infer settlement during import.
+ export async function importConventionalBurn(source:number,hash:Hex,wallet:Address){
+ return withRecoveryLock(async()=>{
+ if(!isHash(hash)||![0,1,2,3,6,7].includes(source))throw Error('Invalid source network or transaction hash');
+ const existing=conventionalRecords().find(r=>r.sourceHash&&eq(r.sourceHash,hash));
+ if(existing){if(!eq(existing.wallet,wallet))throw Error('Wallet mismatch');return existing;}
+ if(active().some(r=>r.pending||!r.sourceHash))throw Error('Reconcile unresolved wallet submission before importing another');
+ const src=documentedUsdcNetwork(source);
+ const observations=await independentRead(source,'original burn import',async c=>{
+ const [tx,receipt]=await Promise.all([c.getTransaction({hash}),c.getTransactionReceipt({hash})]);
+ if(!tx.to||!eq(tx.to,src.tokenMessenger)||!eq(tx.from,wallet)||!eq(tx.hash,hash)||tx.value!==0n||receipt.status!=='success'||tx.blockHash!==receipt.blockHash||(await c.getBlock({blockNumber:receipt.blockNumber})).hash!==receipt.blockHash)throw Error('Original successful burn not verified');
+ const {args}=decodeFunctionData({abi:directBurnAbi,data:tx.input});
+ const [units,destination,,,,maxFee,threshold]=args;
+ if(threshold!==1000&&threshold!==2000)throw Error('Unsupported finality threshold');
+ const review:ConventionalReview={source,destination,wallet:getAddress(wallet),amount:formatUnits(units,6),maxFee:String(maxFee),speed:threshold===1000?'FAST':'SLOW',createdAt:0};
+ validateConventionalCalldata(review,'burn',source,tx.to,tx.input);
+ return {review,blockHash:receipt.blockHash};
+ });
+ const {review}=requireAgreement(observations);
+ const record:ConventionalRecord={...review,createdAt:Date.now(),id:crypto.randomUUID(),phase:'mint',sourceHash:hash};
+ save(record);return record;
+ });
+ }
+
+ // Bounded recent discovery. Candidates are not trusted until import verifies the exact burn.
+ const burnDiscoveryAbi=parseAbi(['event DepositForBurn(address indexed burnToken,uint256 amount,address indexed depositor,bytes32 mintRecipient,uint32 destinationDomain,bytes32 destinationTokenMessenger,bytes32 destinationCaller,uint256 maxFee,uint32 indexed minFinalityThreshold,bytes hookData)']);
+export async function discoverConventionalBurns(wallet:Address,lookback=2000,backfill=false,domains:readonly number[]=[0,6]){
+ if(!domains.length||domains.some(d=>![0,1,2,3,6,7].includes(d)))throw Error('Unsupported discovery network');
+ if(!Number.isSafeInteger(lookback)||lookback<1||lookback>20000)throw Error('Invalid historical scan range');
+ const results=await Promise.allSettled([...new Set(domains)].map(async source=>{
+ const n=documentedUsdcNetwork(source);
+ const heads=await independentRead(source,'discovery head',c=>c.getBlockNumber());
+ const end=heads.reduce((a,b)=>a<b?a:b);
+ const requestedStart=end>BigInt(lookback)?end-BigInt(lookback):0n;
+ const cacheKey='circle-discovery-v1:'+getAddress(wallet).toLowerCase()+':'+source+':'+n.token.toLowerCase();
+ let checkpoint:{from:bigint;to:bigint}|undefined;
+ try{const stored=JSON.parse(localStorage.getItem(cacheKey)??'null');const bounds=stored?.lastScan;if(Array.isArray(stored?.hashes)&&stored.hashes.every(isHash)&&/^\d+$/.test(bounds?.from)&&/^\d+$/.test(bounds?.to)){const from=BigInt(bounds.from),to=BigInt(bounds.to);if(from<=to&&to<=end&&from<=requestedStart&&to>=requestedStart)checkpoint={from,to};}}catch{/* Full requested scan on invalid cache. */}
+ const overlap=128n;
+ const resume=checkpoint&&checkpoint.to>overlap?checkpoint.to-overlap:0n;
+ let start=resume>requestedStart?resume:requestedStart;
+ let scanEnd=end;
+ if(backfill){if(!checkpoint)throw Error('Complete a recent scan before historical backfill');if(checkpoint.from===0n)return (JSON.parse(localStorage.getItem(cacheKey)??'null').hashes as Hex[]).map(hash=>({source,hash}));scanEnd=checkpoint.from-1n;start=scanEnd>=1999n?scanEnd-1999n:0n;}
+ const observations=await independentRead(source,'recent wallet burns',async c=>{
+ const logs=[];
+ for(let from=start;from<=scanEnd;from+=2000n){const to=from+1999n<scanEnd?from+1999n:scanEnd;logs.push(...await c.getLogs({address:n.tokenMessenger,event:burnDiscoveryAbi[0],args:{burnToken:n.token,depositor:getAddress(wallet)},fromBlock:from,toBlock:to,strict:true}));}
+ return [...new Set(logs.map(l=>l.transactionHash).filter(isHash))].sort();
+ });
+ const fresh=requireAgreement(observations);
+ // Cached hashes are discovery hints only; import still verifies canonical evidence.
+ let previous:Hex[]=[];
+ try{const stored=JSON.parse(localStorage.getItem(cacheKey)??'null');if(Array.isArray(stored?.hashes))previous=stored.hashes.filter(isHash).slice(0,10000);}catch{/* Unavailable cache does not prevent discovery. */}
+ const hashes=[...new Set([...fresh,...previous])].slice(0,10000);
+ try{localStorage.setItem(cacheKey,JSON.stringify({hashes,lastScan:{from:String(backfill?start:checkpoint?.from??start),to:String(backfill?checkpoint!.to:end)},updatedAt:Date.now()}));}catch{/* Storage failure does not authorize execution. */}
+ return hashes.map(hash=>({source,hash}));
+ }));
+ return {candidates:results.flatMap(r=>r.status==='fulfilled'?r.value:[]),incomplete:results.some(r=>r.status==='rejected')};
+ }
+
+ // Read-only status inspection; never authorizes a mint or marks a consumed nonce settled.
+ export async function inspectConventionalRedemption(id:string){
+ const r=conventionalRecords().find(x=>x.id===id);
+ if(!r||!r.sourceHash||r.pending)throw Error('No safely inspectable source burn');
+ const {proof}=r.mintHash?await recordedMint(r):await attested(r);
+ const dst=documentedUsdcNetwork(r.destination);
+ const used=requireAgreement(await independentRead(r.destination,'redemption status',c=>c.readContract({address:dst.messageTransmitter,abi:receiveAbi,functionName:'usedNonces',args:[proof.nonce as Hex]})));
+ if(used===0n)return 'Attestation verified — nonce unused; redemption not yet confirmed.';
+ if(used===1n)return 'Nonce consumed — destination receipt must be verified before marking completed.';
+ throw Error('Unexpected destination nonce state');
+ }
+
+ // Recover an externally submitted direct mint using canonical receipt evidence.
+ export async function recoverConventionalMint(id:string,hash:Hex){
+ return withRecoveryLock(async()=>{
+ const r=active().find(x=>x.id===id);
+ if(!r||!r.sourceHash||r.pending||r.mintHash||!isHash(hash))throw Error('No eligible transfer for destination recovery');
+ const {message,proof,amount,wallet}=await attested(r);
+ const dst=documentedUsdcNetwork(r.destination);
+ const evidence=requireAgreement(await independentRead(r.destination,'external mint recovery',async c=>{
+ const [tx,receipt,used]=await Promise.all([c.getTransaction({hash}),c.getTransactionReceipt({hash}),c.readContract({address:dst.messageTransmitter,abi:receiveAbi,functionName:'usedNonces',args:[proof.nonce as Hex]})]);
+ if(!tx.to||!eq(tx.to,dst.messageTransmitter)||!eq(tx.hash,hash)||!eq(receipt.transactionHash,hash)||tx.value!==0n||receipt.status!=='success'||used!==1n||tx.blockHash!==receipt.blockHash||(await c.getBlock({blockNumber:receipt.blockNumber})).hash!==receipt.blockHash)throw Error('Canonical destination settlement not verified');
+ const decoded=decodeFunctionData({abi:receiveAbi,data:tx.input});
+ if(decoded.functionName!=='receiveMessage'||!eq(decoded.args[0],message))throw Error('Destination message differs from original burn');
+ const transfers=receipt.logs.filter(l=>eq(l.address,dst.token)).flatMap(l=>{try{const event=decodeEventLog({abi,data:l.data,topics:l.topics});return event.eventName==='Transfer'&&eq(event.args.from,zero)&&eq(event.args.to,wallet)?[event.args.value]:[];}catch{return [];}});
+ if(transfers.length!==1||transfers[0]!==amount-proof.feeExecuted)throw Error('Exact destination mint not verified');
+ return {blockHash:receipt.blockHash,attestation:decoded.args[1]};
+ }));
+ r.mintHash=hash;r.mintMessage=message;r.mintAttestation=evidence.attestation;r.phase='settled';save(r);
+ return 'External redemption verified on both RPCs.';
+ });
+ }
+
+ // Search recent destination mint events; each candidate requires full receipt verification.
+ export async function discoverConventionalMint(id:string){
+ const r=active().find(x=>x.id===id);
+ if(!r||!r.sourceHash||r.pending||r.mintHash)return false;
+ const {proof,amount,wallet}=await attested(r);
+ const dst=documentedUsdcNetwork(r.destination);
+ const used=requireAgreement(await independentRead(r.destination,'destination discovery nonce',c=>c.readContract({address:dst.messageTransmitter,abi:receiveAbi,functionName:'usedNonces',args:[proof.nonce as Hex]})));
+ if(used!==1n)return false;
+ const heads=await independentRead(r.destination,'destination discovery head',c=>c.getBlockNumber());
+ const end=heads.reduce((a,b)=>a<b?a:b),start=end>2000n?end-2000n:0n;
+ const hashes=requireAgreement(await independentRead(r.destination,'recent destination mint events',async c=>{
+ const logs=await c.getLogs({address:dst.token,event:abi[5],args:{from:zero,to:wallet},fromBlock:start,toBlock:end});
+ return [...new Set(logs.filter(l=>l.args.value===amount-proof.feeExecuted).map(l=>l.transactionHash).filter(isHash))].sort();
+ }));
+ for(const hash of hashes){try{await recoverConventionalMint(id,hash);return true;}catch{/* Candidate is not verified; never infer settlement. */}}
+ return false;
+ }
