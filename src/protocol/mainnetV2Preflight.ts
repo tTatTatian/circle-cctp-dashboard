@@ -1,3 +1,4 @@
+import {pacedFetch} from './cctpxDestinationRpc';
 import {createPublicClient,http,parseAbi,getAddress,pad,keccak256,encodeFunctionData,type Address,type Hex,type PublicClient} from 'viem';
 import {documentedUsdcNetwork} from './usdcEvmNetworks';
 import {selectRoute} from './routing';
@@ -62,13 +63,13 @@ export function requireMatchingEndpoint<T>(observations:readonly T[]){
 function peers(network:Network){
  const urls=[...new Set(network.urls)];
  if(urls.length<2||new URL(urls[0]).hostname===new URL(urls[1]).hostname)throw Error('Two separate public RPC endpoints required for '+network.chain);
- return urls.slice(0,2).map(url=>createPublicClient({transport:http(url,{timeout:10000,retryCount:0})}));
+ return urls.slice(0,2).map(url=>createPublicClient({transport:http(url,{timeout:60000,retryCount:0,fetchFn:pacedFetch(url)})}));
 }
 async function endpointQuorum(local:Network,remote:Network,amount:bigint){
  const clients=peers(local);
  const heads=await Promise.all(clients.map(c=>c.getBlock({blockTag:'finalized'})));
  const blockNumber=heads[0].number<heads[1].number?heads[0].number:heads[1].number;
- const observation=requireMatchingEndpoint(await Promise.all(clients.map(c=>inspectV2Endpoint(c,local,remote,blockNumber,amount))));
+ const observation=requireMatchingEndpoint(await Promise.all(clients.map(async(c,i)=>{try{return await inspectV2Endpoint(c,local,remote,blockNumber,amount);}catch(e){const error=e as {shortMessage?:string;details?:string;message?:string};throw Error(local.chain+' '+new URL(local.urls[i]).hostname+': '+(error.shortMessage??error.message??String(e))+' '+(error.details??''));}})));
  return {observation,clients};
 }
 export async function inspectMainnetV2Route(source:number,destination:number,amount:bigint,wallet?:string){

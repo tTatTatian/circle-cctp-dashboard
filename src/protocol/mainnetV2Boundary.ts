@@ -1,3 +1,4 @@
+import {pacedFetch} from './cctpxDestinationRpc';
 import {createPublicClient,http,parseAbi,getAddress,decodeFunctionResult,type Hex,type EIP1193Provider} from 'viem';
 import {createReviewedV2SubmissionBoundary,type V2SubmissionHooks,type ReviewedV2Tx} from './testnetSubmissionBoundary';
 import {documentedUsdcNetwork} from './usdcEvmNetworks';
@@ -15,7 +16,7 @@ const key=(id:string)=>'circle-mainnet-burn-reservation:'+id;
 function clients(domain:number){
  const n=documentedUsdcNetwork(domain);
  if(n.urls.length<2||new URL(n.urls[0]).hostname===new URL(n.urls[1]).hostname)throw Error('Two separate RPC endpoints required');
- return n.urls.slice(0,2).map(url=>createPublicClient({transport:http(url,{timeout:10000,retryCount:0})}));
+ return n.urls.slice(0,2).map(url=>createPublicClient({transport:http(url,{timeout:60000,retryCount:0,fetchFn:pacedFetch(url)})}));
 }
 export function createMainnetV2SubmissionBoundary(raw:EIP1193Provider,route:ExecutionRoute,review:{wallet:string;recipient:string;amount:bigint;maxFee:bigint},hooks:V2SubmissionHooks){
  if(route.asset!=='USDC'||route.protocol!=='CCTP_V2'||!eq(getAddress(review.wallet),getAddress(review.recipient))||!hooks.reserveBurn||!hooks.verifyMint)throw Error('Mainnet direct self-recipient route and mandatory proof hooks required');
