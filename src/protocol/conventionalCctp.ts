@@ -384,27 +384,48 @@ export async function discoverConventionalBurns(wallet:Address,lookback=2000,bac
  const partial=new Map<number,{source:number;hash:Hex}[]>();
  const results=await Promise.allSettled([...new Set(domains)].map(async source=>{
  const n=documentedUsdcNetwork(source);
- const heads=await independentRead(source,'discovery head',c=>c.getBlockNumber());
- const end=heads.reduce((a,b)=>a<b?a:b);
- const requestedStart=end>BigInt(lookback)?end-BigInt(lookback):0n;
  const cacheKey='circle-discovery-v1:'+getAddress(wallet).toLowerCase()+':'+source+':'+n.token.toLowerCase();
- let checkpoint:{from:bigint;to:bigint}|undefined;
- try{const stored=JSON.parse(localStorage.getItem(cacheKey)??'null');const bounds=stored?.lastScan;if(Array.isArray(stored?.hashes)&&stored.hashes.every(isHash)&&/^\d+$/.test(bounds?.from)&&/^\d+$/.test(bounds?.to)){const from=BigInt(bounds.from),to=BigInt(bounds.to);if(from<=to&&to<=end&&from<=requestedStart&&to>=requestedStart)checkpoint={from,to};}}catch{/* Full requested scan on invalid cache. */}
+ let hashes:Hex[]=[];
+ let cachedBounds:{from:bigint;to:bigint}|undefined;
+ try{
+  const stored=JSON.parse(localStorage.getItem(cacheKey)??'null'),bounds=stored?.lastScan;
+  if(Array.isArray(stored?.hashes))hashes=stored.hashes.filter(isHash).slice(0,10000);
+  if(Array.isArray(stored?.hashes)&&stored.hashes.every(isHash)&&/^\d+$/.test(bounds?.from)&&/^\d+$/.test(bounds?.to)){
+   const from=BigInt(bounds.from),to=BigInt(bounds.to);if(from<=to)cachedBounds={from,to};
+  }
+ }catch{/* Continue with empty cache. */}
+ // Candidates are untrusted until individual receipt verification, but retain
+ // previously discovered hashes even if the RPC head lookup itself fails.
+ partial.set(source,hashes.map(hash=>({source,hash})));
+ if(signal?.aborted)throw Error('Scan cancelled');
+ const heads=await independentRead(source,'discovery head',c=>c.getBlockNumber());
+ if(signal?.aborted)throw Error('Scan cancelled');
+ const end=heads.reduce((a,b)=>a<b?a:b);
+ const requestedStart=end>=BigInt(lookback-1)?end-BigInt(lookback-1):0n;
+ let checkpoint=cachedBounds&&cachedBounds.to<=end&&cachedBounds.from<=requestedStart&&cachedBounds.to>=requestedStart?cachedBounds:undefined;
  const overlap=128n;
  const resume=checkpoint&&checkpoint.to>overlap?checkpoint.to-overlap:0n;
  let start=resume>requestedStart?resume:requestedStart;
  let scanEnd=end;
- if(backfill){if(!checkpoint)throw Error('Complete a recent scan before historical backfill');if(checkpoint.from===0n)return (JSON.parse(localStorage.getItem(cacheKey)??'null').hashes as Hex[]).map(hash=>({source,hash}));scanEnd=checkpoint.from-1n;start=scanEnd>=1999n?scanEnd-1999n:0n;}
- let previous:Hex[]=[];
- try{const stored=JSON.parse(localStorage.getItem(cacheKey)??'null');if(Array.isArray(stored?.hashes))previous=stored.hashes.filter(isHash).slice(0,10000);}catch{}
- let hashes=previous;
- partial.set(source,hashes.map(hash=>({source,hash})));
- for(let batch=start;batch<=scanEnd;batch+=500n){const batchEnd=batch+499n<scanEnd?batch+499n:scanEnd;
+ if(backfill){
+  if(!checkpoint)throw Error('Complete a recent scan before historical backfill');
+  if(checkpoint.from===0n)return hashes.map(hash=>({source,hash}));
+  scanEnd=checkpoint.from-1n;start=scanEnd>=1999n?scanEnd-1999n:0n;
+ }
+ const total=Number(scanEnd-start+1n);
+ let done=0;
+ onProgress?.(source,done,total);
+ // Backfill from the existing boundary towards older blocks so every
+ // successful batch extends contiguous coverage and can be saved immediately.
+ for(let cursor=backfill?scanEnd:start;backfill?cursor>=start:cursor<=scanEnd;){
+ const batch=backfill?(cursor-499n>start?cursor-499n:start):cursor;
+ const batchEnd=backfill?cursor:(batch+499n<scanEnd?batch+499n:scanEnd);
  if(signal?.aborted)throw Error('Scan cancelled');
  const readBatch=()=>independentRead(source,'recent wallet burns',async c=>{
  const logs:{transactionHash:Hex|null}[]=[];
  for(let from=batch;from<=batchEnd;from+=500n){const to=batchEnd;
  const readRange=async(lo:bigint,hi:bigint):Promise<void>=>{
+ if(signal?.aborted)throw Error('Scan cancelled');
  try{logs.push(...await c.getLogs({address:n.tokenMessenger,event:burnDiscoveryAbi[0],args:{burnToken:n.token,depositor:getAddress(wallet)},fromBlock:lo,toBlock:hi,strict:true}));}
  catch(e){if(/429|rate.limit|too many requests/i.test(String(e))||hi-lo<25n||!/range|limit|too many|timeout|timed out|413|response size/i.test(String(e)))throw e;const mid=(lo+hi)/2n;await readRange(lo,mid);await readRange(mid+1n,hi);}
  };
@@ -419,10 +440,14 @@ export async function discoverConventionalBurns(wallet:Address,lookback=2000,bac
  const fresh=requireAgreement(observations);
  hashes=[...new Set([...fresh,...hashes])].slice(0,10000);
  partial.set(source,hashes.map(hash=>({source,hash})));
- onProgress?.(source,Number(batchEnd-start+1n),Number(scanEnd-start+1n));
- // Persist only contiguous verified coverage; backfill is committed after the whole older range succeeds.
- if(!backfill||batchEnd===scanEnd){try{localStorage.setItem(cacheKey,JSON.stringify({hashes,lastScan:{from:String(backfill?start:checkpoint?.from??start),to:String(backfill?checkpoint!.to:batchEnd)},updatedAt:Date.now()}));}catch{}}
- if(batchEnd<scanEnd)await new Promise(resolve=>setTimeout(resolve,750));
+ done+=Number(batchEnd-batch+1n);
+ // Only an agreed batch can advance coverage; retain any already verified tail.
+ checkpoint=backfill?{from:batch,to:checkpoint!.to}:{from:checkpoint?.from??batch,to:checkpoint&&checkpoint.to>batchEnd?checkpoint.to:batchEnd};
+ try{localStorage.setItem(cacheKey,JSON.stringify({hashes,lastScan:{from:String(checkpoint.from),to:String(checkpoint.to)},updatedAt:Date.now()}));}catch{}
+ onProgress?.(source,done,total);
+ if(backfill?batch===start:batchEnd===scanEnd)break;
+ cursor=backfill?batch-1n:batchEnd+1n;
+ await new Promise(resolve=>setTimeout(resolve,750));
  }
  return hashes.map(hash=>({source,hash}));
  }));
