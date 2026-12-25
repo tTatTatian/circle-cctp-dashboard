@@ -1,4 +1,6 @@
-import {quoteEurcDirect} from '../src/protocol/eurcDirectPlan';
+import {decodeCctpxSignedQuote} from '../src/protocol/cctpxSignedQuote';
+import {mainnetEurcTokenId} from '../src/protocol/cctpxRegistry';
+import {directEurcQuoteRequest,quoteEurcDirect} from '../src/protocol/eurcDirectPlan';
 import {observeEurcEndpoint,liveEurcFastCapacity} from '../src/protocol/eurcDirectPreflight';
 import {fetchMainnetEurcRegistry} from '../src/protocol/cctpxRegistry';
 import {writeFileSync} from 'node:fs';
@@ -14,18 +16,47 @@ async function main(){
  for(const d of registry.deployments){
   await check('deployment',String(d.domainId),()=>observeEurcEndpoint(d.domainId,d.domainId===6?0:6,d.tokenAddress,d.tokenManagerAddress));
  }
+ await check('fast allowance shape','EURC',async()=>{
+  const response=await fetch('https://iris-api.circle.com/v2/cctpx/allowances',{signal:AbortSignal.timeout(15000),redirect:'error'});
+  if(!response.ok)throw Error('HTTP '+response.status);
+  const raw=await response.json();
+  return raw.allowances?.filter((r:any)=>r.tokenId?.toLowerCase()===mainnetEurcTokenId).map((r:any)=>({tokenId:r.tokenId,allowance:String(r.allowance),valueType:typeof r.allowance}));
+ });
  await check('fast allowance','EURC',()=>liveEurcFastCapacity(1000000n));
  for(const [source,destination] of [[6,0],[0,6]]){
   for(const speed of ['SLOW','FAST'] as const){
+   await check('quote shape',source+'→'+destination+' '+speed,async()=>{
+    const q=directEurcQuoteRequest({source,destination,wallet,recipient:wallet,amount:'1',speed});
+    const response=await fetch(q.url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(q.body),signal:AbortSignal.timeout(15000),redirect:'error'});
+    if(!response.ok)throw Error('HTTP '+response.status);
+    const raw=await response.json(),decoded=decodeCctpxSignedQuote(raw.signedQuote);
+    return {items:decoded.items,feeToken:decoded.feeToken,expiry:decoded.expiry,feeTotalAmount:raw.feeTotalAmount,responseKeys:Object.keys(raw),signatureVerified:false};
+   });
    await check('direct Iris quote',source+'→'+destination+' '+speed,async()=>{
     const {plan}=await quoteEurcDirect({source,destination,amount:'1',wallet,recipient:wallet,speed},10n**18n);
     return {nativeFeeWei:plan.nativeFeeWei,nativePreFinalityFeeWei:plan.nativePreFinalityFeeWei,quoteHash:plan.quoteHash,quoteExpiryRaw:plan.quoteExpiryRaw,executionAuthorized:false};
    });
   }
  }
+ for(const address of ['0x0931dC7Af6d6b113C93016a59f3016E3405848Cd','0x3efBD12C6BE0F0603f144b86097922230AF89157']){
+  await check('Sourcify fee-source excerpts',address,async()=>{
+   const response=await fetch('https://sourcify.dev/server/v2/contract/1/'+address+'?fields=sources,abi,runtimeBytecode',{signal:AbortSignal.timeout(30000),redirect:'error'});
+   if(!response.ok)throw Error('HTTP '+response.status);
+   const result=await response.json(),snippets:unknown[]=[];
+   for(const [file,value] of Object.entries(result.sources??{})){
+    if(!/FeeUtils|SignedQuoteLib|FeeManager\.sol|CrossChainTokenService\.sol/.test(file))continue;
+    const text=typeof value==='string'?value:(value as {content?:string})?.content;
+    if(!text)continue;
+    const lines=text.split('\n');
+    const hits=lines.map((line,i)=>({line,i})).filter(x=>/FORWARD|quoteArgsHash|PRE_FINALITY|expiry|verifyQuote|quoteSigner|collectFee/.test(x.line)).slice(0,24);
+    snippets.push({file,excerpts:hits.map(({i})=>({line:i+1,context:lines.slice(Math.max(0,i-2),i+4).join('\n')}))});
+   }
+   return {runtimeMatch:result.runtimeMatch,sourceFiles:Object.keys(result.sources??{}),snippets,feeAbi:(result.abi??[]).filter((x:any)=>x.type==='function'&&/quote|signer/i.test(x.name))};
+  });
+ }
 }
 main().catch(e=>report.push({kind:'registry',status:'unavailable',details:String(e)})).finally(()=>{
  const json=JSON.stringify({executionAuthorized:false,report},(_,v)=>typeof v==='bigint'?v.toString():v,2);
  writeFileSync('eurc-direct-evidence.json',json);console.log(json);
- if(report.some(r=>r.status==='unavailable')||report.length!==7)process.exitCode=1;
+ if(report.filter(r=>['deployment','fast allowance','direct Iris quote'].includes(r.kind)).some(r=>r.status==='unavailable')||report.filter(r=>['deployment','fast allowance','direct Iris quote'].includes(r.kind)).length!==7)process.exitCode=1;
 });
