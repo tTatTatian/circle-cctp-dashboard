@@ -1,0 +1,22 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {parseEurcFastCapacity,combineEurcGasFees} from '../src/protocol/eurcDirectPreflight';
+import {mainnetEurcTokenId} from '../src/protocol/cctpxRegistry';
+const capacity=(allowance:unknown)=>({allowances:[{tokenId:mainnetEurcTokenId,allowance}]});
+test('fast allowance is interpreted in EURC units, including six-decimal fractions',()=>{
+ assert.equal(parseEurcFastCapacity(capacity('12.000001')),12000001n);
+ assert.equal(parseEurcFastCapacity(capacity(0)),0n);
+ for(const v of [-1,1e-8,NaN,Infinity,'1.0000001',9007199254740992])assert.throws(()=>parseEurcFastCapacity(capacity(v)));
+ assert.throws(()=>parseEurcFastCapacity({allowances:[...capacity('1').allowances,...capacity('2').allowances]}),/ambiguous/);
+});
+test('combine independently estimated network fees and protocol fees in wei',()=>{
+ const input={nativeFeeWei:100n,gas:[10n,11n],gasPrice:[2n,3n],l1Fee:[8n,9n],source:6};
+ const result=combineEurcGasFees(input);
+ assert.equal(result.gasLimit,14n);assert.equal(result.gasPriceLimit,4n);assert.equal(result.estimatedTotalWei,165n);assert.equal(result.strictFutureL1CeilingVerified,false);
+ assert.equal(combineEurcGasFees({...input,source:0,l1Fee:[0n,0n]}).estimatedTotalWei,156n);
+});
+test('missing independent gas or Base data fee observations fail closed',()=>{
+ for(const bad of [{gas:[10n]},{gasPrice:[0n,3n]},{l1Fee:[0n,9n]},{nativeFeeWei:-1n}]){
+  assert.throws(()=>combineEurcGasFees({nativeFeeWei:100n,gas:[10n,11n],gasPrice:[2n,3n],l1Fee:[8n,9n],source:6,...bad}));
+ }
+});

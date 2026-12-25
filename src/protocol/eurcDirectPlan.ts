@@ -6,10 +6,10 @@ import {inspectCctpxNativeFeePolicy} from './cctpxFeePolicy';
 import {fetchMainnetEurcRegistry,mainnetEurcTokenId} from './cctpxRegistry';
 import {matchEurcIntent,type EurcIntent} from './cctpxIntentBinding';
 
-type Request=EurcIntent&{speed:'FAST'|'SLOW'};
+export type EurcDirectRequest=EurcIntent&{speed:'FAST'|'SLOW'};
 type Registry=Awaited<ReturnType<typeof fetchMainnetEurcRegistry>>;
-type BoundQuote={request:Request;requestedAt:number;signedQuote:Hex;feeTotalAmount:string};
-type PlannedCall={chainId:number;from:Address;to:Address;data:Hex;value:bigint};
+export type EurcBoundQuote={request:EurcDirectRequest;requestedAt:number;signedQuote:Hex;feeTotalAmount:string};
+export type EurcPlannedCall={chainId:number;from:Address;to:Address;data:Hex;value:bigint};
 const manager=getAddress('0x8c27579e24f9f19d96724e19fc059dacd1469e10');
 const endpoints:Readonly<Record<number,{chainId:number;token:Address}>>={
  0:{chainId:1,token:getAddress('0x1abaea1f7c830bd89acc67ec4af516284b1bc33c')},
@@ -17,20 +17,20 @@ const endpoints:Readonly<Record<number,{chainId:number;token:Address}>>={
 };
 const approveAbi=parseAbi(['function approve(address spender,uint256 amount) returns (bool)']);
 const uintMax=(1n<<256n)-1n;
-function validateRequest(request:Request){
+function validateRequest(request:EurcDirectRequest){
  if(![0,6].includes(request.source)||![0,6].includes(request.destination)||request.source===request.destination||!['FAST','SLOW'].includes(request.speed))throw Error('Unverified EURC mainnet route');
  const wallet=getAddress(request.wallet),recipient=getAddress(request.recipient),amount=validateStablecoinAmount(request.amount);
  if(wallet===zeroAddress||recipient!==wallet||amount>uintMax)throw Error('Only reviewed self-recipient EURC transfers are supported');
  return {wallet,recipient,amount};
 }
-function validateRegistry(request:Request,registry:Registry){
+function validateRegistry(request:EurcDirectRequest,registry:Registry){
  if(registry.tokenId!==mainnetEurcTokenId||registry.decimals!==6||registry.deployments.length!==2)throw Error('Wrong EURC registry identity');
  for(const domain of [request.source,request.destination]){
   const rows=registry.deployments.filter(d=>d.domainId===domain),d=rows[0];
   if(rows.length!==1||!d||d.enabled!==true||d.decimals!==6||d.tokenId!==mainnetEurcTokenId||getAddress(d.tokenAddress)!==endpoints[domain].token||getAddress(d.tokenManagerAddress)!==manager)throw Error('EURC deployment mismatch');
  }
 }
-export function directEurcQuoteRequest(request:Request){
+export function directEurcQuoteRequest(request:EurcDirectRequest){
  const {amount,recipient}=validateRequest(request);
  const forward={type:'FORWARD',params:{msgType:'TransferMessage',destinationAddress:recipient}};
  return {url:'https://iris-api.circle.com/v2/quote/cctpx/'+mainnetEurcTokenId+'/'+request.source+'/'+request.destination,body:{amount:amount.toString(),feeToken:zeroAddress,requests:request.speed==='FAST'?[{type:'PRE_FINALITY'},forward]:[forward]}};
@@ -41,7 +41,7 @@ function parseQuoteResponse(raw:unknown){
  if(typeof signedQuote!=='string'||!/^0x(?:[0-9a-f]{2})+$/i.test(signedQuote)||typeof feeTotalAmount!=='string'||!/^\d{1,78}$/.test(feeTotalAmount)||BigInt(feeTotalAmount)>uintMax)throw Error('Invalid EURC quote fields');
  return {signedQuote:signedQuote as Hex,feeTotalAmount};
 }
-export function buildEurcSourcePlan(request:Request,registry:Registry,quote:BoundQuote,maxProtocolFeeWei:bigint,now=Date.now()){
+export function buildEurcSourcePlan(request:EurcDirectRequest,registry:Registry,quote:EurcBoundQuote,maxProtocolFeeWei:bigint,now=Date.now()){
  const {wallet,recipient,amount}=validateRequest(request),q=validateRequest(quote.request);
  validateRegistry(request,registry);
  if(q.wallet!==wallet||q.recipient!==recipient||q.amount!==amount||quote.request.source!==request.source||quote.request.destination!==request.destination||quote.request.speed!==request.speed)throw Error('EURC quote intent mismatch');
@@ -53,16 +53,16 @@ export function buildEurcSourcePlan(request:Request,registry:Registry,quote:Boun
  const fee=BigInt(parsed.feeTotalAmount);
  if(maxProtocolFeeWei<0n||maxProtocolFeeWei>uintMax||fee>maxProtocolFeeWei||decodedQuote.items.reduce((sum,i)=>sum+i.amount,0n)!==fee)throw Error('EURC fee exceeds reviewed cap or quoted total differs');
  const service=getAddress(cctpxServiceAddresses.mainnet),source=endpoints[request.source];
- const transfer:PlannedCall={chainId:source.chainId,from:wallet,to:service,value:fee,data:encodeFunctionData({abi:cctpxTransferAbi,functionName:'crossChainTransfer',args:[mainnetEurcTokenId,amount,request.destination,recipient,zeroHash,request.speed==='FAST'?1000:2000,{signedQuote:parsed.signedQuote,refundAddress:wallet},false,'0x']})};
+ const transfer:EurcPlannedCall={chainId:source.chainId,from:wallet,to:service,value:fee,data:encodeFunctionData({abi:cctpxTransferAbi,functionName:'crossChainTransfer',args:[mainnetEurcTokenId,amount,request.destination,recipient,zeroHash,request.speed==='FAST'?1000:2000,{signedQuote:parsed.signedQuote,refundAddress:wallet},false,'0x']})};
  const decoded=decodeCctpxDirectTransfer({from:wallet,to:service,input:transfer.data},'mainnet',request.source);
  if(!matchEurcIntent(request,decoded,registry))throw Error('EURC source calldata mismatch');
  const feePolicy=inspectCctpxNativeFeePolicy(decoded);
- const approval:PlannedCall={chainId:source.chainId,from:wallet,to:source.token,value:0n,data:encodeFunctionData({abi:approveAbi,functionName:'approve',args:[manager,amount]})};
+ const approval:EurcPlannedCall={chainId:source.chainId,from:wallet,to:source.token,value:0n,data:encodeFunctionData({abi:approveAbi,functionName:'approve',args:[manager,amount]})};
  // Fee quote bytes are bound to this plan. Signature, FORWARD argument
  // semantics, expiry flags, onchain manager and gas still need verification.
  return {approval,transfer,amount,manager,nativeFeeWei:fee,nativePreFinalityFeeWei:feePolicy.nativePreFinalityFee,quoteExpiryRaw:decodedQuote.expiry,quoteHash:keccak256(parsed.signedQuote),quoteSignatureVerified:false as const,forwardArgsVerified:false as const,executionAuthorized:false as const};
 }
-export async function quoteEurcDirect(request:Request,maxProtocolFeeWei:bigint){
+export async function quoteEurcDirect(request:EurcDirectRequest,maxProtocolFeeWei:bigint){
  const snapshot={...request};
  const {url,body}=directEurcQuoteRequest(snapshot);
  const registry=await fetchMainnetEurcRegistry(snapshot.source,snapshot.destination);
@@ -70,10 +70,10 @@ export async function quoteEurcDirect(request:Request,maxProtocolFeeWei:bigint){
  const requestedAt=Date.now();
  const response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)});
  if(!response.ok)throw Error('Circle EURC direct quote unavailable ('+response.status+')');
- const quote:BoundQuote={request:snapshot,requestedAt,...parseQuoteResponse(await response.json())};
+ const quote:EurcBoundQuote={request:snapshot,requestedAt,...parseQuoteResponse(await response.json())};
  return {quote,plan:buildEurcSourcePlan(snapshot,registry,quote,maxProtocolFeeWei)};
 }
-export function assertExactEurcPlannedCall(expected:PlannedCall,actual:PlannedCall){
+export function assertExactEurcPlannedCall(expected:EurcPlannedCall,actual:EurcPlannedCall){
  if(actual.chainId!==expected.chainId||getAddress(actual.from)!==expected.from||getAddress(actual.to)!==expected.to||actual.data.toLowerCase()!==expected.data.toLowerCase()||actual.value!==expected.value)throw Error('EURC wallet call differs from reviewed plan');
 }
 // This module performs no signing or broadcasting and is not an execution grant.
