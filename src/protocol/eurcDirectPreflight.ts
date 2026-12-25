@@ -1,7 +1,7 @@
 import {decodeFunctionResult,getAddress,keccak256,parseAbi,serializeTransaction,size} from 'viem';
 import {verifyEurcQuoteSignature} from './eurcQuoteSignature';
 import {verifyEurcQuoteDeadline} from './eurcQuoteDeadline';
-import {quoteEurcDirect,type EurcDirectRequest,type EurcPlannedCall} from './eurcDirectPlan';
+import {buildEurcSourcePlan,quoteEurcDirect,type EurcBoundQuote,type EurcDirectRequest,type EurcPlannedCall} from './eurcDirectPlan';
 import {fetchMainnetEurcRegistry,mainnetEurcTokenId} from './cctpxRegistry';
 import {verifyCctpxContractIdentity} from './cctpxContractIdentity';
 import {cctpxServiceAddresses} from './cctpxDecoder';
@@ -98,7 +98,7 @@ async function estimateAction(domain:number,call:EurcPlannedCall,approval:boolea
  }
  return {...fees,nonce:snapshots[0].pending,simulationCorroborated:true as const};
 }
-export async function inspectEurcDirectPreflight(request:EurcDirectRequest,maxProtocolFeeWei:bigint){
+export async function inspectEurcDirectPreflight(request:EurcDirectRequest,maxProtocolFeeWei:bigint,reviewedQuote?:EurcBoundQuote){
  const snapshot={...request};
  const amount=validateStablecoinAmount(snapshot.amount);
  const registry=await fetchMainnetEurcRegistry(snapshot.source,snapshot.destination);
@@ -111,7 +111,7 @@ export async function inspectEurcDirectPreflight(request:EurcDirectRequest,maxPr
  ]);
  if(wallet.balance<amount)throw Error('Insufficient EURC balance');
  const fastCapacity=snapshot.speed==='FAST'?await liveEurcFastCapacity(amount):null;
- const {quote,plan}=await quoteEurcDirect(snapshot,maxProtocolFeeWei);
+ const {quote,plan}=reviewedQuote?{quote:reviewedQuote,plan:buildEurcSourcePlan(snapshot,registry,reviewedQuote,maxProtocolFeeWei)}:await quoteEurcDirect(snapshot,maxProtocolFeeWei);
  if(wallet.allowance!==0n&&wallet.allowance!==amount)throw Error('Existing allowance differs from exact amount; revoke it before a new review');
  const action=wallet.allowance===amount?'transfer':'approval';
  const selected=action==='transfer'?plan.transfer:plan.approval;
