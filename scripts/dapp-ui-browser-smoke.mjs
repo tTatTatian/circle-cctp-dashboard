@@ -15,10 +15,13 @@ try{
  const errors=[];page.on('pageerror',error=>errors.push(String(error)));
  await page.route('**/*',route=>route.request().url().startsWith(url+'/')?route.continue():route.abort());
  await page.goto(url);
- await page.getByRole('heading',{name:'Move stablecoins.'}).waitFor();
+ await page.getByRole('heading',{name:'Bridge',exact:true}).waitFor();
  assert.equal(await page.getByLabel('From',{exact:true}).inputValue(),'6');
  assert.equal(await page.getByLabel('To',{exact:true}).inputValue(),'0');
  await page.screenshot({path:'ui-screenshots/mobile-usdc-dark.png'});
+ await page.locator('.choice-group').first().scrollIntoViewIfNeeded();
+ await page.screenshot({path:'ui-screenshots/mobile-usdc-options.png'});
+ await page.evaluate(()=>scrollTo(0,0));
  await page.getByRole('button',{name:'Reverse source and destination'}).click();
  assert.equal(await page.getByLabel('From',{exact:true}).inputValue(),'0');
  assert.equal(await page.getByLabel('To',{exact:true}).inputValue(),'6');
