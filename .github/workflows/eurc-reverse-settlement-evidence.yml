@@ -10,14 +10,14 @@ permissions:
 jobs:
   evidence:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - run: npm ci --no-audit --no-fund
-      - name: Discover and authenticate existing Ethereum-to-Base EURC receipt
+      - name: Verify reverse quotes and discover indexed Ethereum EURC settlements
         env:
           CHAINSTACK_ETHEREUM_RPC_URL: ${{ secrets.CHAINSTACK_ETHEREUM_RPC_URL }}
           CHAINSTACK_BASE_RPC_URL: ${{ secrets.CHAINSTACK_BASE_RPC_URL }}
