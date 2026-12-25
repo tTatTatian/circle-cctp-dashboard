@@ -17,6 +17,16 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm test
       - run: npm run build -- --base=./
+      - name: Install CI-only browser test tooling
+        run: npm install --no-save --package-lock=false --ignore-scripts playwright@1.55.0
+      - name: Browser smoke test (no wallet or external requests)
+        run: node scripts/dapp-ui-browser-smoke.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: watchtower-dapp-ui-screenshots
+          path: ui-screenshots
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
           name: watchtower-dapp-ui-preview
