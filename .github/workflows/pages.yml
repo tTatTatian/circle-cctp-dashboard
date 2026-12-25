@@ -25,6 +25,30 @@ jobs:
           node scripts/check-runtime-audit.mjs
       - run: npm test
       - run: npm run build -- --base=/circle-cctp-dashboard/
+      # Keep the original production build at the root. Publish only the
+      # explicitly reviewed Jojox preview commit in its own subdirectory.
+      - name: Record original dashboard output
+        run: find dist -type f -print0 | sort -z | xargs -0 sha256sum > /tmp/original-dashboard.sha256
+      - name: Checkout tested Jojox preview snapshot
+        uses: actions/checkout@v4
+        with:
+          ref: '53791bcecae4b6b80c182daf285d37687491d145'
+          path: .jojox-preview-source
+          persist-credentials: false
+      - name: Build isolated Jojox preview
+        working-directory: .jojox-preview-source
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+          npm run build -- --base=/circle-cctp-dashboard/jojox/
+      - name: Assemble combined site without replacing original dashboard
+        run: |
+          test ! -e dist/jojox
+          mkdir dist/jojox
+          cp -a .jojox-preview-source/dist/. dist/jojox/
+          sha256sum -c /tmp/original-dashboard.sha256
+          grep -F '<title>Jojox Bridge</title>' dist/jojox/index.html
+          grep -F '/circle-cctp-dashboard/jojox/assets/' dist/jojox/index.html
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
