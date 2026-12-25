@@ -16,6 +16,8 @@ try{
  await page.route('**/*',route=>route.request().url().startsWith(url+'/')?route.continue():route.abort());
  await page.goto(url);
  await page.getByRole('heading',{name:'Bridge',exact:true}).waitFor();
+ assert.equal(await page.title(),'Jojox Bridge');
+ assert.equal(await page.getByLabel('Jojox Bridge home').count(),1);
  assert.equal(await page.getByLabel('From',{exact:true}).inputValue(),'6');
  assert.equal(await page.getByLabel('To',{exact:true}).inputValue(),'0');
  await page.screenshot({path:'ui-screenshots/mobile-usdc-dark.png'});

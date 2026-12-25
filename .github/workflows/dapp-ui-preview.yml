@@ -24,10 +24,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: watchtower-dapp-ui-screenshots
+          name: jojox-dapp-ui-screenshots
           path: ui-screenshots
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
-          name: watchtower-dapp-ui-preview
+          name: jojox-dapp-ui-preview
           path: dist

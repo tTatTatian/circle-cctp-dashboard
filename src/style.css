@@ -1,4 +1,4 @@
-/* Watchtower Bridge: original presentation layer, no remote assets or dependencies. */
+/* Jojox Bridge: original presentation layer, no remote assets or dependencies. */
 *{box-sizing:border-box}
 html{scroll-behavior:smooth}
 body{margin:0;font:15px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#101723}
@@ -37,3 +37,5 @@ article{min-width:0;overflow-wrap:anywhere}article+article{border-top:1px solid 
 /* Keep the bridge itself above supporting diagnostics on phones. */
 .workspace{padding-top:26px}.panel-heading h1{font-size:25px;line-height:1.2;margin:0;letter-spacing:-.035em}.panel-heading{margin-bottom:13px}.route-tools{padding:0 10px;margin:0 0 8px}.route-tools .diagnostics{margin:0;border-top:0}.route-tools .diagnostics[open]{padding-bottom:16px}.route-box{padding:12px 14px}.amount-row{margin-top:10px}.destination-note{margin-top:8px}.route-status{padding:9px 11px;margin:10px 0}.fee-strip{padding:2px 2px 8px}.choice-group{margin:12px 0}.choice-content{min-height:54px;padding:8px 11px}
 @media(max-width:560px){.workspace{padding-top:12px}.topbar{padding:10px 14px}.topbar nav{padding-top:6px}.panel-heading{margin-bottom:10px}.panel-heading h1{font-size:23px}.bridge-panel{padding:15px}.route-box{padding:11px}.network-control select,.asset-control select{padding:6px 0}.route-status{padding:8px 10px}.execution-panel{padding:0}.conventional-transfer>p:first-child{margin:5px 0;font-size:12px}.choice-grid{gap:7px}.choice-content{min-height:52px;padding:6px 9px}}
+
+.preview-notice{border:1px solid var(--line);background:var(--surface-alt);padding:14px 16px;border-radius:14px;margin:12px 0;color:var(--text);font-size:13px}.preview-notice p{margin:5px 0;font-size:12px}.preview-notice a{font-size:12px}.network-label{white-space:nowrap;letter-spacing:.045em}
