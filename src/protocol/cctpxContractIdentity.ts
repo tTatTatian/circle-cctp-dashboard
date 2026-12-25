@@ -117,3 +117,9 @@ export async function verifyCctpxDestinationTransmitter(client:PublicClient,doma
  if(evidence.blockHash!==block.hash||(await client.getBlock({blockNumber})).hash!==block.hash)throw new Error('Destination identity block mismatch');
  return {domain,chainId:expected.chainId,transmitter,blockNumber,blockHash:block.hash,identityVerified:true as const,settlementVerified:false as const};
 }
+
+export async function verifyCctpxFeeIdentity(client:PublicClient,domain:number,blockNumber:bigint){
+ const expected=authenticated[domain];
+ if(!expected)throw Error('No authenticated CCTPx fee deployment');
+ return verifyProxy(client,expected.chainId,getAddress('0x88e0fee76fe71f467009dfddcfa759ddc6b1a575'),expected.fee,blockNumber);
+}

@@ -1,3 +1,4 @@
+import {verifyEurcQuoteSignature} from '../src/protocol/eurcQuoteSignature';
 import {verifyEurcQuoteDeadline} from '../src/protocol/eurcQuoteDeadline';
 import {decodeCctpxSignedQuote} from '../src/protocol/cctpxSignedQuote';
 import {mainnetEurcTokenId} from '../src/protocol/cctpxRegistry';
@@ -34,9 +35,10 @@ async function main(){
     return {items:decoded.items,feeToken:decoded.feeToken,expiry:decoded.expiry,feeTotalAmount:raw.feeTotalAmount,responseKeys:Object.keys(raw),signatureVerified:false};
    });
    await check('direct Iris quote',source+'→'+destination+' '+speed,async()=>{
-    const {plan}=await quoteEurcDirect({source,destination,amount:'1',wallet,recipient:wallet,speed},10n**18n);
+    const {plan,quote}=await quoteEurcDirect({source,destination,amount:'1',wallet,recipient:wallet,speed},10n**18n);
+    const signature=await verifyEurcQuoteSignature(source,quote.signedQuote);
     const expiry=await verifyEurcQuoteDeadline(source,plan.quoteExpiryRaw);
-    return {expiry,forwardArgsVerified:plan.forwardArgsVerified,nativeFeeWei:plan.nativeFeeWei,nativePreFinalityFeeWei:plan.nativePreFinalityFeeWei,quoteHash:plan.quoteHash,quoteExpiryRaw:plan.quoteExpiryRaw,executionAuthorized:false};
+    return {signature,expiry,forwardArgsVerified:plan.forwardArgsVerified,nativeFeeWei:plan.nativeFeeWei,nativePreFinalityFeeWei:plan.nativePreFinalityFeeWei,quoteHash:plan.quoteHash,quoteExpiryRaw:plan.quoteExpiryRaw,executionAuthorized:false};
    });
   }
  }
