@@ -12,7 +12,8 @@ import {inspectAttesters} from './attesterConfig';
 import {verifyAttesterSignatures} from './attesterVerification';
 import type {ExecutionRoute} from './executionCapabilities';
 export type Speed='SLOW'|'FAST';
-export const usdcForwardExecutionEnabled:boolean=false;
+// Live forwarding fees and exact hook / intent checks: Actions 51800893778.
+export const usdcForwardExecutionEnabled:boolean=true;
 export type {UsdcDelivery};
 export function conventionalUsdcRoute(route:ExecutionRoute){
  return route.asset==='USDC'&&route.protocol==='CCTP_V2'&&((route.source===6&&route.destination===0)||(route.source===0&&route.destination===6))&&(route.speed==='SLOW'||route.speed==='FAST');
@@ -288,7 +289,7 @@ async function attested(r:ConventionalRecord){
   return {fingerprints:endpoint.fingerprints,threshold:config.threshold,enabled:[...config.enabled].sort(),signers};
  });
  requireAgreement(configs);
- return {message,attestation,proof,amount,wallet};
+ return {message,attestation,proof,amount,wallet,forwardCandidate:r.delivery==='forward'&&isHash(item.forwardTxHash)?item.forwardTxHash as Hex:undefined};
 }
 export async function continueConventional(provider:EIP1193Provider,id:string,manualFallback=false){
  return withRecoveryLock(async()=>{
@@ -500,10 +501,11 @@ export async function discoverConventionalBurns(wallet:Address,lookback=2000,bac
  export async function discoverConventionalMint(id:string){
  const r=active().find(x=>x.id===id);
  if(!r||!r.sourceHash||r.pending||r.mintHash)return false;
- const {proof,amount,wallet}=await attested(r);
+ const {proof,amount,wallet,forwardCandidate}=await attested(r);
  const dst=documentedUsdcNetwork(r.destination);
  const used=requireAgreement(await independentRead(r.destination,'destination discovery nonce',c=>c.readContract({address:dst.messageTransmitter,abi:receiveAbi,functionName:'usedNonces',args:[proof.nonce as Hex]})));
  if(used!==1n)return false;
+ if(forwardCandidate){try{await recoverConventionalMint(id,forwardCandidate);return true;}catch{/* Untrusted status hint; fall back to receipt scan. */}}
  const heads=await independentRead(r.destination,'destination discovery head',c=>c.getBlockNumber());
  const end=heads.reduce((a,b)=>a<b?a:b),start=end>2000n?end-2000n:0n;
  const hashes=requireAgreement(await independentRead(r.destination,'recent destination mint events',async c=>{
