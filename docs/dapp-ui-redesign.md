@@ -7,3 +7,5 @@ This branch is UI-only. Production GitHub Pages still deploys only from main.
 - Use `npm run dev` locally in an authorized wallet browser for preview; no new wallet transaction is required to inspect the layout.
 
 Staging is hosted at `/circle-cctp-dashboard/jojox/` alongside the original dashboard. Both share the same browser origin and existing journal storage. Mainnet funds are real; avoid simultaneous transfers from two tabs. No new wallet transaction is submitted by CI.
+
+Version 2: compact paired networks and amount panel, explicit selected transfer settings in a disclosure, separate hash-navigation views for activity and tools, lagoon light/dark palette. Existing review/signing and recovery operations remain unchanged; no new protocol integrations.

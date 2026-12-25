@@ -21,18 +21,22 @@ try{
  assert.equal(await page.getByLabel('From',{exact:true}).inputValue(),'6');
  assert.equal(await page.getByLabel('To',{exact:true}).inputValue(),'0');
  await page.screenshot({path:'ui-screenshots/mobile-usdc-dark.png'});
+ await page.locator('.transfer-options summary').first().click();
  await page.locator('.choice-group').first().scrollIntoViewIfNeeded();
  await page.screenshot({path:'ui-screenshots/mobile-usdc-options.png'});
+ await page.locator('.transfer-options summary').first().click();
  await page.evaluate(()=>scrollTo(0,0));
  await page.getByRole('button',{name:'Reverse source and destination'}).click();
  assert.equal(await page.getByLabel('From',{exact:true}).inputValue(),'0');
  assert.equal(await page.getByLabel('To',{exact:true}).inputValue(),'6');
  await page.getByLabel('Token',{exact:true}).first().selectOption('EURC');
  await page.getByRole('heading',{name:'EURC transfer options'}).waitFor();
+ await page.locator('.execution-panel .transfer-options summary').click();
  const fast=page.getByRole('radio',{name:/Fast Earlier attestation/}).first();
  await fast.check();assert.equal(await fast.isChecked(),true);
  const manual=page.getByRole('radio',{name:/Manual Lower upfront fee/}).first();
  await manual.check();assert.equal(await manual.isChecked(),true);
+ await page.locator('.execution-panel .transfer-options summary').click();
  await page.getByRole('button',{name:'Switch to light theme'}).click();
  assert.equal(await page.locator('.app-shell').getAttribute('data-theme'),'light');
  await page.evaluate(()=>scrollTo(0,0));
@@ -46,6 +50,15 @@ try{
  await page.evaluate(()=>scrollTo(0,0));
  await page.screenshot({path:'ui-screenshots/desktop-usdc-light.png'});
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'Unexpected desktop overflow');
+ await page.getByRole('link',{name:'Activity',exact:true}).click();
+ await page.getByRole('heading',{name:'Transfer history',exact:true}).waitFor();
+ assert.equal(await page.locator('#bridge').isVisible(),false);
+ await page.getByRole('link',{name:'Tools',exact:true}).click();
+ await page.getByRole('heading',{name:'Advanced tools & testnet'}).waitFor();
+ assert.equal(await page.locator('#activity').isVisible(),false);
+ await page.getByRole('link',{name:'Bridge',exact:true}).click();
+ await page.getByRole('heading',{name:'Bridge',exact:true}).waitFor();
+ assert.equal(await page.locator('#advanced').isVisible(),false);
  assert.deepEqual(errors,[]);
  console.log('Browser smoke passed: mobile 320/390px, desktop 1280px, reversal, asset selection, speed/delivery, theme and no page errors.');
 }finally{await browser?.close();server.kill();}
