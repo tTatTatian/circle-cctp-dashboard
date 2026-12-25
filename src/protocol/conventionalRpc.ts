@@ -71,7 +71,7 @@ function client(url:string,batch:boolean):PublicClient{
 const extras:Record<number,readonly string[]>={0:['https://eth-mainnet.g.alchemy.com/public'],6:['https://base-mainnet.g.alchemy.com/public'],1:['https://avalanche-c-chain-rpc.publicnode.com','https://avalanche.drpc.org'],2:['https://optimism-rpc.publicnode.com','https://optimism.drpc.org'],3:['https://arbitrum-one-rpc.publicnode.com','https://arbitrum.drpc.org'],7:['https://polygon-bor-rpc.publicnode.com']};
 export async function independentRead<T>(domain:number,purpose:string,read:(client:PublicClient)=>Promise<T>,deadlineMs=18000):Promise<[T,T]>{
  const n=documentedUsdcNetwork(domain);
- const scanner=purpose==='discovery head'||purpose==='recent wallet burns';
+ const scanner=['discovery head','recent wallet burns','EURC discovery head','EURC outgoing transfer candidates'].includes(purpose);
  const urls=[...new Map([...n.urls,...(extras[domain]??[])].map(url=>[new URL(url).hostname,url])).values()];
  const eligible=scanner?urls.filter(url=>scannerCooldown.available(new URL(url).hostname)):urls;
  if(eligible.length<2)throw Error(n.chain+' '+purpose+': independent RPC quorum unavailable (scanner providers rate limited). Retry after cooldown.');

@@ -8,6 +8,7 @@ import {destinationReceiptClients} from './protocol/cctpxDestinationRpc';
 import {useState,useEffect,useRef,useCallback} from 'react';
 import {getAddress,parseAbi,formatUnits,type EIP1193Provider,type Hex} from 'viem';
 import {independentRead} from './protocol/conventionalRpc';
+import {scanEurcDiscovery} from './protocol/eurcDiscoveryScanner';
 import {requireAgreement,currentWallet} from './protocol/conventionalCctp';
 import {decodeCctpxDirectTransfer} from './protocol/cctpxDecoder';
 import {inspectCctpxSourceForReconciliation,requireMatchingSource} from './protocol/cctpxVerifiedSource';
@@ -20,6 +21,16 @@ export function EurcRecovery(){
  const [status,setStatus]=useState('');
  const [hints,setHints]=useState<{domain:number;hash:Hex}[]>([]);
  const [searching,setSearching]=useState(false);
+ const [scanRunning,setScanRunning]=useState(false);
+ const [scanProgress,setScanProgress]=useState<Record<number,{done:number;total:number}>>({});
+ const scanController=useRef<AbortController|null>(null);
+ const hintWallet=useRef<string|null>(null);
+ function mergeHints(wallet:string,added:{domain:number;hash:Hex}[]){
+  const normalized=wallet.toLowerCase(),same=hintWallet.current===normalized;
+  hintWallet.current=normalized;
+  setHints(old=>[...new Map([...(same?old:[]),...added].map(h=>[h.domain+':'+h.hash.toLowerCase(),h])).values()]);
+ }
+ useEffect(()=>()=>scanController.current?.abort(),[]);
  useEffect(()=>{
  let disposed=false;
  const restore=async()=>{
@@ -35,7 +46,7 @@ export function EurcRecovery(){
  const domain=Number(domainText);
  if([0,6].includes(domain)&&/^0x[0-9a-f]{64}$/.test(hash))recovered.push({domain,hash:hash as Hex});
  }
- if(!disposed&&(await currentWallet(provider)).toLowerCase()===wallet)setHints(old=>[...new Map([...old,...recovered].map(h=>[h.domain+':'+h.hash.toLowerCase(),h])).values()]);
+ if(!disposed&&(await currentWallet(provider)).toLowerCase()===wallet)mergeHints(wallet,recovered);
  }catch{/* no connected wallet or unavailable storage */}
  };
  void restore();window.addEventListener('focus',restore);window.addEventListener('circle-history-refresh',restore);
@@ -50,10 +61,10 @@ export function EurcRecovery(){
  try{
  const provider=(window as Window & {ethereum?:EIP1193Provider}).ethereum;
  if(!provider)throw Error('Wallet unavailable');
- await currentWallet(provider);
+ const wallet=await currentWallet(provider);
  const hash=sourceHash.trim().toLowerCase() as Hex;
  if(!/^0x[0-9a-f]{64}$/.test(hash))throw Error('Invalid source hash');
- setHints(old=>[...old.filter(h=>h.domain!==sourceDomain||h.hash.toLowerCase()!==hash),{domain:sourceDomain,hash}]);
+ mergeHints(wallet,[{domain:sourceDomain,hash}]);
  await verifyHint(sourceDomain,hash);
  }catch(e){setSearchStatus(e instanceof Error?e.message:'Source restoration unavailable');}
  }
@@ -213,26 +224,46 @@ export function EurcRecovery(){
  }catch(e){setSearchStatus(e instanceof Error?e.message:'Source verification unavailable');}finally{setSearching(false);}
  }
  async function discover(){
- if(searching)return;setSearching(true);
+ if(searching||scanController.current)return;
+ const controller=new AbortController();scanController.current=controller;
+ setSearching(true);setScanRunning(true);setScanProgress({});setSearchStatus('Checking EURC registry and independent RPC heads…');
  try{
  const provider=(window as Window & {ethereum?:EIP1193Provider}).ethereum;
  if(!provider)throw Error('Open in wallet browser');
  const wallet=getAddress(await currentWallet(provider));
+ mergeHints(wallet,[]);
  const registry=await fetchMainnetEurcRegistry(6,0);
  const event=parseAbi(['event Transfer(address indexed from,address indexed to,uint256 value)'])[0];
- const results=await Promise.allSettled(registry.deployments.map(async d=>{
- const heads=await independentRead(d.domainId,'EURC discovery head',c=>c.getBlockNumber());
- const end=heads.reduce((a,b)=>a<b?a:b),start=end>1999n?end-1999n:0n;
- const hashes=requireAgreement(await independentRead(d.domainId,'EURC outgoing transfer candidates',async c=>{
- const logs=await c.getLogs({address:getAddress(d.tokenAddress),event,args:{from:wallet},fromBlock:start,toBlock:end,strict:true});
- return [...new Set(logs.flatMap(l=>l.transactionHash?[l.transactionHash]:[]))].sort();
- }));
- return hashes.map(hash=>({domain:d.domainId,hash}));
+ const scans=await Promise.all(registry.deployments.map(async d=>{
+  const domain=d.domainId,token=getAddress(d.tokenAddress);
+  const result=await scanEurcDiscovery({
+   storage:{getItem:key=>window.localStorage.getItem(key),setItem:(key,value)=>window.localStorage.setItem(key,value)},cacheKey:'circle-eurc-discovery-v1:'+wallet.toLowerCase()+':'+domain+':'+token.toLowerCase(),
+   signal:controller.signal,
+   readHead:async()=>{const heads=await independentRead(domain,'EURC discovery head',c=>c.getBlockNumber());return heads.reduce((a,b)=>a<b?a:b);},
+   readRange:async(from,to)=>requireAgreement(await independentRead(domain,'EURC outgoing transfer candidates',async c=>{
+    const hashes:Hex[]=[];
+    async function query(lo:bigint,hi:bigint):Promise<void>{
+     if(controller.signal.aborted)throw Error('Scan cancelled');
+     try{const logs=await c.getLogs({address:token,event,args:{from:wallet},fromBlock:lo,toBlock:hi,strict:true});
+      hashes.push(...logs.flatMap(l=>l.transactionHash?[l.transactionHash]:[]));
+     }catch(e){
+      if(/\b429\b|rate.limit|too many requests/i.test(String(e))||hi-lo<25n||!/range|limit|too many|429|413|response size/i.test(String(e)))throw e;
+      const mid=(lo+hi)/2n;await query(lo,mid);await query(mid+1n,hi);
+     }
+    }
+    await query(from,to);return [...new Set(hashes)].sort();
+   },30000)),
+   onProgress:(done,total)=>{if(!controller.signal.aborted)setScanProgress(p=>({...p,[domain]:{done,total}}));}
+  });
+  return {domain,...result};
  }));
  if(await currentWallet(provider)!==wallet)throw Error('Wallet changed');
- setHints(old=>[...new Map([...old,...results.flatMap(r=>r.status==='fulfilled'?r.value:[])].map(h=>[h.domain+':'+h.hash.toLowerCase(),h])).values()]);
- setSearchStatus(results.some(r=>r.status==='rejected')?'Partial scan — some RPC observations unavailable.':'Scan complete for recent blocks. Outgoing token transfers are unverified bridge candidates, not proof of a burn.');
- }catch(e){setSearchStatus(e instanceof Error?e.message:'Discovery unavailable');}finally{setSearching(false);}
+ mergeHints(wallet,scans.flatMap(r=>r.hashes.map(hash=>({domain:r.domain,hash}))));
+ const failures=scans.filter(r=>r.incomplete);
+ const labels=(d:number)=>d===6?'Base':'Ethereum';
+ setSearchStatus(failures.length?'Partial scan — RPC-corroborated candidate hashes retained. '+failures.map(r=>labels(r.domain)+': '+('reason' in r?r.reason:'Incomplete')).join(' • '):'Scan complete for recent blocks. Outgoing token transfers are unverified bridge candidates, not proof of a burn.');
+ }catch(e){setSearchStatus(e instanceof Error?e.message:'Discovery unavailable');}
+ finally{scanController.current=null;setScanRunning(false);setSearching(false);}
  }
  const [results,setResults]=useState<{id:string;state:string;sourceTx?:string;destinationTx?:string;candidate?:boolean;authenticated?:boolean;settlementCandidate?:boolean;destinationReceiptObserved?:boolean;checks?:{label:string;matched:boolean}[];detail:unknown}[]>([]);
  const [busy,setBusy]=useState(false);
@@ -287,5 +318,5 @@ export function EurcRecovery(){
  }catch(e){setResults([]);setStatus(e instanceof Error?e.message:'Recovery inspection failed');}finally{running.current=false;setBusy(false);if(queued.current){queued.current=false;void inspect();}}
  },[]);
  useEffect(()=>{void inspect();const refresh=()=>{if(document.visibilityState==='visible')void inspect();};const timer=window.setInterval(()=>{if(!running.current)refresh();},120000);window.addEventListener('focus',refresh);window.addEventListener('circle-history-refresh',refresh);return()=>{window.clearInterval(timer);window.removeEventListener('focus',refresh);window.removeEventListener('circle-history-refresh',refresh);};},[inspect]);
- return <div><h3>EURC recovery</h3><button disabled={searching} onClick={()=>void discover()}>{searching?'Scanning EURC…':'Find recent EURC outgoing transactions'}</button>{searchStatus&&<p role="status">{searchStatus}</p>}<label>Original EURC source network<select value={sourceDomain} onChange={e=>setSourceDomain(Number(e.target.value))}><option value={6}>Base</option><option value={0}>Ethereum</option></select></label><label>Original EURC burn hash<input value={sourceHash} onChange={e=>setSourceHash(e.target.value)} placeholder="0x…"/></label><button disabled={searching||!/^0x[0-9a-f]{64}$/i.test(sourceHash.trim())} onClick={()=>void restoreSourceHint()}>Restore original EURC transfer</button><label>Existing EURC destination transaction hash<input value={destinationHash} onChange={e=>setDestinationHash(e.target.value)} placeholder="0x…"/></label>{hints.map(h=><p key={h.domain+':'+h.hash}><a target="_blank" rel="noreferrer" href={(h.domain===6?'https://basescan.org/tx/':'https://etherscan.io/tx/')+h.hash}>{h.domain===6?'Base':'Ethereum'} · {h.hash.slice(0,14)}…</a> — unverified candidate <button disabled={searching} onClick={()=>void verifyHint(h.domain,h.hash)}>Verify original transfer</button> <button disabled={searching||!/^0x[0-9a-f]{64}$/i.test(destinationHash.trim())} onClick={()=>void verifyDestination(h.domain,h.hash)}>Verify destination message</button> <button disabled={searching} onClick={()=>void discoverDestination(h.domain,h.hash)}>Find destination transaction</button> <button disabled={searching} onClick={()=>void authenticateImported(h.domain,h.hash)}>Authenticate settlement</button> <button disabled={searching} onClick={()=>void reconcileReservedRedemption(h.domain,h.hash)}>Reconcile recorded redemption</button> <button disabled={searching} onClick={()=>void inspectImportedRedemption(h.domain,h.hash)}>Check redemption readiness</button> <button disabled={searching} onClick={()=>void simulateRedemption(h.domain,h.hash)}>Simulate EURC redemption (read-only)</button></p>)}<p>Automatically inspect existing transfers and wallet batches while the dashboard is visible. Verified source transaction hashes may be recovered into local history. No new transfer is submitted. Forward polling requires fresh trusted on-chain verification and an explicit button press.</p><button disabled={busy||settling!==null} onClick={inspect}>{busy?'Inspecting…':'Inspect EURC recovery'}</button>{status&&<p role="status">{status}</p>}{results.map(record=><article className="quote-card" key={record.id}><div className="quote-caption">EURC · Mainnet recovery history</div><h4>{record.state}</h4><p style={{overflowWrap:'anywhere'}}>{record.id}</p>{record.sourceTx&&<p style={{overflowWrap:'anywhere'}}>Source transaction: {record.sourceTx}</p>}{record.destinationTx&&<p style={{overflowWrap:'anywhere'}}>Destination transaction: {record.destinationTx}</p>}<p role="status">{record.settlementCandidate?'Journal-bound settlement candidate matched — final authorization pending.':record.authenticated?'Authenticated evidence matched — final settlement authorization pending.':record.candidate?'Delivery evidence matched — settlement verification pending.':record.destinationReceiptObserved?'Finalized destination receipt observed — settlement verification still required.':'Recovery evidence incomplete or unresolved.'}</p>{record.checks&&<ul>{record.checks.map(check=><li key={check.label}>{check.label}: {check.matched?'Matched':'Pending or unresolved'}</li>)}</ul>}<details><summary>Read-only recovery evidence</summary><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{JSON.stringify(record.detail,(_key,value)=>typeof value==='bigint'?value.toString():value,2)}</pre></details>{record.sourceTx&&!record.destinationTx&&<button disabled={busy||settling!==null} onClick={()=>void poll(record.id)}>Resume verified forward polling (no wallet signing)</button>}{record.sourceTx&&record.destinationTx&&<button disabled={busy||settling!==null} onClick={()=>void settle(record.id)}>{settling===record.id?'Verifying independent evidence…':'Verify and reconcile local settlement'}</button>}<p>No retry or new transfer is authorized by this inspection.</p></article>)}</div>;
+ return <div><h3>EURC recovery</h3><button disabled={searching} onClick={()=>void discover()}>{searching?'Scanning EURC…':'Find recent EURC outgoing transactions'}</button>{scanRunning&&<button onClick={()=>scanController.current?.abort()}>Cancel EURC scan</button>}{Object.entries(scanProgress).map(([domain,p])=><p role="status" key={domain}>{domain==='6'?'Base':'Ethereum'}: {p.done.toLocaleString()} / {p.total.toLocaleString()} blocks checked <progress value={p.done} max={p.total}/></p>)}{searchStatus&&<p role="status">{searchStatus}</p>}<label>Original EURC source network<select value={sourceDomain} onChange={e=>setSourceDomain(Number(e.target.value))}><option value={6}>Base</option><option value={0}>Ethereum</option></select></label><label>Original EURC burn hash<input value={sourceHash} onChange={e=>setSourceHash(e.target.value)} placeholder="0x…"/></label><button disabled={searching||!/^0x[0-9a-f]{64}$/i.test(sourceHash.trim())} onClick={()=>void restoreSourceHint()}>Restore original EURC transfer</button><label>Existing EURC destination transaction hash<input value={destinationHash} onChange={e=>setDestinationHash(e.target.value)} placeholder="0x…"/></label>{hints.map(h=><p key={h.domain+':'+h.hash}><a target="_blank" rel="noreferrer" href={(h.domain===6?'https://basescan.org/tx/':'https://etherscan.io/tx/')+h.hash}>{h.domain===6?'Base':'Ethereum'} · {h.hash.slice(0,14)}…</a> — unverified candidate <button disabled={searching} onClick={()=>void verifyHint(h.domain,h.hash)}>Verify original transfer</button> <button disabled={searching||!/^0x[0-9a-f]{64}$/i.test(destinationHash.trim())} onClick={()=>void verifyDestination(h.domain,h.hash)}>Verify destination message</button> <button disabled={searching} onClick={()=>void discoverDestination(h.domain,h.hash)}>Find destination transaction</button> <button disabled={searching} onClick={()=>void authenticateImported(h.domain,h.hash)}>Authenticate settlement</button> <button disabled={searching} onClick={()=>void reconcileReservedRedemption(h.domain,h.hash)}>Reconcile recorded redemption</button> <button disabled={searching} onClick={()=>void inspectImportedRedemption(h.domain,h.hash)}>Check redemption readiness</button> <button disabled={searching} onClick={()=>void simulateRedemption(h.domain,h.hash)}>Simulate EURC redemption (read-only)</button></p>)}<p>Automatically inspect existing transfers and wallet batches while the dashboard is visible. Verified source transaction hashes may be recovered into local history. No new transfer is submitted. Forward polling requires fresh trusted on-chain verification and an explicit button press.</p><button disabled={busy||settling!==null} onClick={inspect}>{busy?'Inspecting…':'Inspect EURC recovery'}</button>{status&&<p role="status">{status}</p>}{results.map(record=><article className="quote-card" key={record.id}><div className="quote-caption">EURC · Mainnet recovery history</div><h4>{record.state}</h4><p style={{overflowWrap:'anywhere'}}>{record.id}</p>{record.sourceTx&&<p style={{overflowWrap:'anywhere'}}>Source transaction: {record.sourceTx}</p>}{record.destinationTx&&<p style={{overflowWrap:'anywhere'}}>Destination transaction: {record.destinationTx}</p>}<p role="status">{record.settlementCandidate?'Journal-bound settlement candidate matched — final authorization pending.':record.authenticated?'Authenticated evidence matched — final settlement authorization pending.':record.candidate?'Delivery evidence matched — settlement verification pending.':record.destinationReceiptObserved?'Finalized destination receipt observed — settlement verification still required.':'Recovery evidence incomplete or unresolved.'}</p>{record.checks&&<ul>{record.checks.map(check=><li key={check.label}>{check.label}: {check.matched?'Matched':'Pending or unresolved'}</li>)}</ul>}<details><summary>Read-only recovery evidence</summary><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{JSON.stringify(record.detail,(_key,value)=>typeof value==='bigint'?value.toString():value,2)}</pre></details>{record.sourceTx&&!record.destinationTx&&<button disabled={busy||settling!==null} onClick={()=>void poll(record.id)}>Resume verified forward polling (no wallet signing)</button>}{record.sourceTx&&record.destinationTx&&<button disabled={busy||settling!==null} onClick={()=>void settle(record.id)}>{settling===record.id?'Verifying independent evidence…':'Verify and reconcile local settlement'}</button>}<p>No retry or new transfer is authorized by this inspection.</p></article>)}</div>;
 }
