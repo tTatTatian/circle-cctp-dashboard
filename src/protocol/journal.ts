@@ -13,7 +13,7 @@ export class TransferJournal {
   const raw=this.storage.getItem(this.key);if(raw===null)return [];
   const records:unknown=JSON.parse(raw);
   if(!Array.isArray(records)||records.some(r=>!r||typeof r.id!=='string'||!states.has(r.state)||(r.sourceTx!==undefined&&!validHash(r.sourceTx))||(r.destinationTx!==undefined&&!validHash(r.destinationTx))))throw new Error('Invalid journal; manual recovery required');
-  if(records.some(r=>r.state==='failed'&&(this.key!==key||!validRevert(r.sourceRevert)||!sameHash(r.sourceRevert.hash,r.sourceTx)||r.destinationTx)||r.state!=='failed'&&r.sourceRevert!==undefined||r.revertedMints!==undefined&&(this.key!==key||!Array.isArray(r.revertedMints)||r.revertedMints.some((e:RevertedMintEvidence)=>!validRevert(e)||!evmHash(e.nonce)||typeof e.attempt!=='string'||!e.attempt||e.hash.toLowerCase()===r.destinationTx?.toLowerCase())||new Set(r.revertedMints.map((e:any)=>e.hash.toLowerCase())).size!==r.revertedMints.length)))throw Error('Invalid reverted transaction journal evidence');
+  if(records.some(r=>r.state==='failed'&&((this.key!==key&&(JSON.parse(this.storage.getItem('circle-mainnet-intent:'+r.id)??'null')?.adapter!=='eurc-direct-v1'||JSON.stringify(JSON.parse(this.storage.getItem('circle-eurc-source-revert-v1:'+r.id+':transfer')??'null')?.proof)!==JSON.stringify(r.sourceRevert)))||!validRevert(r.sourceRevert)||!sameHash(r.sourceRevert.hash,r.sourceTx)||r.destinationTx)||r.state!=='failed'&&r.sourceRevert!==undefined||r.revertedMints!==undefined&&(this.key!==key||!Array.isArray(r.revertedMints)||r.revertedMints.some((e:RevertedMintEvidence)=>!validRevert(e)||!evmHash(e.nonce)||typeof e.attempt!=='string'||!e.attempt||e.hash.toLowerCase()===r.destinationTx?.toLowerCase())||new Set(r.revertedMints.map((e:any)=>e.hash.toLowerCase())).size!==r.revertedMints.length)))throw Error('Invalid reverted transaction journal evidence');
   if(new Set(records.map(r=>r.id)).size!==records.length)throw new Error('Duplicate journal identifiers');
   return records.map(r=>({id:r.id,state:r.state,sourceTx:r.sourceTx,destinationTx:r.destinationTx,...(r.sourceRevert?{sourceRevert:r.sourceRevert}:{}),...(r.revertedMints?{revertedMints:r.revertedMints}:{})}));
  }
@@ -53,6 +53,28 @@ export class TransferJournal {
    this.storage.setItem('circle-mainnet-settlement-evidence:'+id,JSON.stringify({version:1,verifiedAt:Date.now(),proof}));
    this.storage.setItem(this.key,JSON.stringify(fresh.map(r=>r.id===id?updated:r)));
    return {record:updated,proof};
+  });
+ }
+ // Only a finalized reverted reserved EURC transaction can release a failed source action.
+ async reconcileFinalizedEurcSourceRevert(id:string,action:'approval'|'transfer',hash:string,wallet:string){
+  if(this.key!=='circle-cctp-mainnet-journal-v1'||!evmHash(hash)||!['approval','transfer'].includes(action))throw Error('Invalid EURC revert recovery request');
+  const {withRecoveryLock}=await import('./recoveryLock');
+  const {getEurcSourceReservation,verifyReservedEurcSourceRevert}=await import('./eurcSourceReservation');
+  return withRecoveryLock(async()=>{
+   const records=this.list(),record=records.find(r=>r.id===id),intentKey='circle-mainnet-intent:'+id,rawIntent=this.storage.getItem(intentKey);
+   const intent=JSON.parse(rawIntent??'null');
+   if(!record||!['submitted','recovery-required'].includes(record.state)||record.destinationTx||intent?.adapter!=='eurc-direct-v1'||intent?.review?.wallet?.toLowerCase()!==wallet.toLowerCase()||action==='approval'&&(record.sourceTx||getEurcSourceReservation(this.storage,id,'transfer'))||action==='transfer'&&record.sourceTx&&!sameHash(record.sourceTx,hash))throw Error('Original unresolved EURC source required');
+   const reserved=JSON.stringify(getEurcSourceReservation(this.storage,id,action));
+   const proof=await verifyReservedEurcSourceRevert(this.storage,id,action,hash as import('viem').Hex);
+   const fresh=this.list(),current=fresh.find(r=>r.id===id);
+   if(!current||JSON.stringify(current)!==JSON.stringify(record)||this.storage.getItem(intentKey)!==rawIntent||JSON.stringify(getEurcSourceReservation(this.storage,id,action))!==reserved||fresh.some(r=>r.id!==id&&(sameHash(r.sourceTx,hash)||sameHash(r.destinationTx,hash))))throw Error('Original EURC journal or reservation changed');
+   const updated:TransferRecord=action==='approval'?transition(current,'cancelled'):{...current,state:'failed',sourceTx:hash.toLowerCase(),sourceRevert:proof};
+   const evidenceKey='circle-eurc-source-revert-v1:'+id+':'+action;
+   const evidence=JSON.stringify({version:1,proof,verifiedAt:Date.now()});
+   this.storage.setItem(evidenceKey,evidence);
+   if(this.storage.getItem(evidenceKey)!==evidence)throw Error('EURC revert evidence persistence failed');
+   this.storage.setItem(this.key,JSON.stringify(fresh.map(r=>r.id===id?updated:r)));
+   return updated;
   });
  }
  // Only recorded wallet hashes can unlock a reverted transfer. Never infer a

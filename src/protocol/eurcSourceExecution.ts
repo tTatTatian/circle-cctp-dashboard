@@ -3,7 +3,7 @@ import {TransferJournal,type JournalStorage} from './journal';
 import {withRecoveryLock} from './recoveryLock';
 import {conventionalRecords,currentWallet} from './conventionalCctp';
 import {confirmEurcWalletRequest,assertEurcWalletContext,type EurcReview} from './eurcWalletRequest';
-import {getEurcSourceReservation,reserveEurcSourceAction,recordEurcSourceActionHash,verifyReservedEurcSourceAction,type EurcSourceAction} from './eurcSourceReservation';
+import {archiveRejectedEurcSourceAction,getEurcSourceReservation,reserveEurcSourceAction,recordEurcSourceActionHash,verifyReservedEurcSourceAction,type EurcSourceAction} from './eurcSourceReservation';
 import {validateStablecoinAmount} from './bridgeKit';
 // Release remains separate from implementation. Enable only after review, CI and recovery gate.
 export const eurcSourceExecutionEnabled:boolean=false;
@@ -73,6 +73,14 @@ export async function submitReviewedEurcSource(provider:EIP1193Provider,review:E
    recordEurcSourceActionHash(storage,id,fresh.action,hash);
    if(fresh.action==='transfer')journal.recordHash(id,'sourceTx',hash);
    return {id,action:fresh.action,hash};
+  }catch(e){
+   // Explicit EIP-1193 rejection is different from an unknown broadcast outcome.
+   if(e&&typeof e==='object'&&'code' in e&&e.code===4001&&!getEurcSourceReservation(storage,id,fresh.action)?.hash){
+    await archiveRejectedEurcSourceAction(storage,id,fresh.action);
+    if(!getEurcSourceReservation(storage,id,'approval'))journal.advance(id,'cancelled');
+    throw Error('Wallet rejected the request; no new transaction authorized. Review again if desired.');
+   }
+   throw e;
   }finally{
    const row=journal.list().find(r=>r.id===id);
    if(row?.state==='submitted')journal.advance(id,'recovery-required');

@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {reserveEurcSourceAction,recordEurcSourceActionHash} from '../src/protocol/eurcSourceReservation';
+import {reserveEurcSourceAction,recordEurcSourceActionHash,archiveRejectedEurcSourceAction,verifyReservedEurcSourceRevert} from '../src/protocol/eurcSourceReservation';
 import type {buildEurcSourcePlan} from '../src/protocol/eurcDirectPlan';
 const wallet='0x1111111111111111111111111111111111111111' as const;
 const target='0x2222222222222222222222222222222222222222' as const;
@@ -26,4 +26,14 @@ test('missing persistence or invalid nonce blocks reservation',()=>{
  const {storage}=fixture();
  assert.throws(()=>reserveEurcSourceAction(storage,'id','transfer',plan,-1),/nonce/);
  assert.throws(()=>reserveEurcSourceAction({getItem:()=>null,setItem:()=>{}},'id','transfer',plan,12),/persistence failed/);
+});
+
+test('wallet rejection cannot release a reservation that already has a transaction hash',async()=>{
+ const {storage,values}=fixture();reserveEurcSourceAction(storage,'id','transfer',plan,12);recordEurcSourceActionHash(storage,'id','transfer',hash);
+ await assert.rejects(()=>archiveRejectedEurcSourceAction({...storage,removeItem:(k:string)=>{values.delete(k);}},'id','transfer'),/has a hash/);
+ assert.throws(()=>reserveEurcSourceAction(storage,'id','transfer',plan,12),/already reserved/);
+});
+test('conflicting or missing revert hash cannot release a source reservation',async()=>{
+ const {storage}=fixture();reserveEurcSourceAction(storage,'id','transfer',plan,12);recordEurcSourceActionHash(storage,'id','transfer',hash);
+ await assert.rejects(()=>verifyReservedEurcSourceRevert(storage,'id','transfer',other),/No matching/);
 });

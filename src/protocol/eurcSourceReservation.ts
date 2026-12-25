@@ -69,3 +69,37 @@ export async function verifyReservedEurcSourceAction(storage:JournalStorage,id:s
 // A reservation is not an execution grant; no wallet invocation occurs here.
 
 export function getEurcSourceReservation(storage:JournalStorage,id:string,action:EurcSourceAction){return read(storage,id,action)?.row??null;}
+
+// Only a wallet's explicit user rejection, with no returned hash, is eligible.
+// An unknown provider error or missing receipt must never release a reservation.
+export async function archiveRejectedEurcSourceAction(storage:JournalStorage&{removeItem(key:string):void},id:string,action:EurcSourceAction){
+ const entry=read(storage,id,action);
+ if(!entry||entry.row.hash||entry.row.finalizedBlockHash)throw Error('Original source action has a hash or is unavailable');
+ const call=decode(entry.row.call),domain=call.chainId===8453?6:0;
+ const observed=requireAgreement(await independentRead(domain,'EURC rejected wallet request nonce',async c=>{
+  const [latest,pending]=await Promise.all([c.getTransactionCount({address:call.from,blockTag:'latest'}),c.getTransactionCount({address:call.from,blockTag:'pending'})]);
+  return {latest,pending};
+ }));
+ if(observed.latest!==entry.row.nonce||observed.pending!==entry.row.nonce||storage.getItem(key(id,action))!==entry.raw)throw Error('Wallet nonce changed; recover original action rather than retry');
+ const archiveKey='circle-eurc-rejected-v1:'+id+':'+action+':'+crypto.randomUUID();
+ const archived=JSON.stringify({version:1,reservation:entry.row,observed,verifiedAt:Date.now(),walletRejected:true});
+ storage.setItem(archiveKey,archived);
+ if(storage.getItem(archiveKey)!==archived)throw Error('Rejected request archive failed');
+ storage.removeItem(key(id,action));
+ if(storage.getItem(key(id,action))!==null)throw Error('Rejected request remains reserved');
+}
+export async function verifyReservedEurcSourceRevert(storage:JournalStorage,id:string,action:EurcSourceAction,hash:Hex){
+ const entry=read(storage,id,action);
+ if(!entry||!isHash(hash)||entry.row.hash&&entry.row.hash.toLowerCase()!==hash.toLowerCase()||entry.row.finalizedBlockHash)throw Error('No matching unresolved source reservation');
+ const expected=decode(entry.row.call),domain=expected.chainId===8453?6:0;
+ const proof=requireAgreement(await independentRead(domain,'EURC finalized source revert',async c=>{
+  const [tx,receipt,finalized]=await Promise.all([c.getTransaction({hash}),c.getTransactionReceipt({hash}),c.getBlock({blockTag:'finalized'})]);
+  if(!tx.to||tx.hash.toLowerCase()!==hash.toLowerCase()||receipt.transactionHash.toLowerCase()!==hash.toLowerCase()||receipt.status!=='reverted'||tx.blockHash!==receipt.blockHash||tx.nonce!==entry.row.nonce||finalized.number===null||receipt.blockNumber>finalized.number||receipt.logs.length)throw Error('Original reverted source transaction not uniquely finalized');
+  assertExactEurcPlannedCall(expected,{chainId:expected.chainId,from:tx.from,to:tx.to,data:tx.input,value:tx.value});
+  const block=await c.getBlock({blockNumber:receipt.blockNumber});
+  if(block.hash!==receipt.blockHash)throw Error('Reverted transaction receipt not canonical');
+  return {hash:hash.toLowerCase(),blockHash:receipt.blockHash,blockNumber:receipt.blockNumber.toString()};
+ },30000));
+ if(storage.getItem(key(id,action))!==entry.raw)throw Error('Reverted EURC reservation changed during verification');
+ return proof;
+}
