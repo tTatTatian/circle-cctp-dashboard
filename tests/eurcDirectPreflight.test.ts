@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {parseEurcFastCapacity,combineEurcGasFees,classifyEurcWalletCode} from '../src/protocol/eurcDirectPreflight';
+import {parseEurcFastCapacity,combineEurcGasFees,classifyEurcWalletCode,eurcFundingEstimate} from '../src/protocol/eurcDirectPreflight';
 import {mainnetEurcTokenId} from '../src/protocol/cctpxRegistry';
 const capacity=(allowance:unknown)=>({allowances:[{tokenId:mainnetEurcTokenId,allowance}]});
 test('fast allowance is interpreted in EURC units, including six-decimal fractions',()=>{
@@ -28,4 +28,9 @@ test('only empty or exact EIP-7702 account code can originate direct EURC reques
  assert.deepEqual(classifyEurcWalletCode(undefined),{kind:'EOA',code:'0x'});
  assert.deepEqual(classifyEurcWalletCode('0xef0100'+delegate),{kind:'EIP-7702',code:'0xef0100'+delegate});
  for(const code of ['0x60016000','0xef0101'+delegate,'0xef0100'+delegate+'00','0xef0100','0xef0100'+'00'.repeat(20)])assert.throws(()=>classifyEurcWalletCode(code),/contract wallet/);
+});
+
+test('fee review can report underfunding without approving a transaction',()=>{
+ assert.deepEqual(eurcFundingEstimate(50n,20n,100n),{minimumWei:120n,shortfallWei:70n,sufficient:false});
+ assert.deepEqual(eurcFundingEstimate(120n,20n,100n),{minimumWei:120n,shortfallWei:0n,sufficient:true});
 });

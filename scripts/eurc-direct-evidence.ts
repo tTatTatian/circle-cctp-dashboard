@@ -5,6 +5,7 @@ import {mainnetEurcTokenId} from '../src/protocol/cctpxRegistry';
 import {directEurcQuoteRequest,quoteEurcDirect} from '../src/protocol/eurcDirectPlan';
 import {observeEurcEndpoint,liveEurcFastCapacity} from '../src/protocol/eurcDirectPreflight';
 import {fetchMainnetEurcRegistry} from '../src/protocol/cctpxRegistry';
+import {readEthUsdRate,formatEthUsd} from '../src/protocol/ethUsdDisplay';
 import {writeFileSync} from 'node:fs';
 const wallet='0x1111111111111111111111111111111111111111'; // public quote-only fixture; no private key
 const report:{kind:string;route?:string;status:string;details?:unknown}[]=[];
@@ -42,6 +43,14 @@ async function main(){
    });
   }
  }
+ await check('USD display','Base',async()=>{const rate=await readEthUsdRate(6);return {rate,example:formatEthUsd(1000000000000000n,rate)};});
+ // Read-only probe of cheaper self-redeemed EURC. No wallet access.
+ for(const speed of ['SLOW','FAST'] as const)await check('manual delivery quote','6→0 '+speed,async()=>{
+  const {plan,quote}=await quoteEurcDirect({source:6,destination:0,amount:'1',wallet,recipient:wallet,speed,delivery:'manual'});
+  const signature=await verifyEurcQuoteSignature(6,quote.signedQuote);
+  const expiry=await verifyEurcQuoteDeadline(6,plan.quoteExpiryRaw);
+  return {signature,expiry,items:plan.feeItems,nativeFeeWei:plan.nativeFeeWei,executionAuthorized:false};
+ });
  for(const chain of [1,8453])for(const address of ['0x0931dC7Af6d6b113C93016a59f3016E3405848Cd','0x3efBD12C6BE0F0603f144b86097922230AF89157']){
   await check('Sourcify fee-source excerpts',chain+':'+address,async()=>{
    const response=await fetch('https://sourcify.dev/server/v2/contract/'+chain+'/'+address+'?fields=sources,abi,runtimeBytecode',{signal:AbortSignal.timeout(30000),redirect:'error'});
@@ -52,7 +61,7 @@ async function main(){
     const text=typeof value==='string'?value:(value as {content?:string})?.content;
     if(!text)continue;
     const lines=text.split('\n');
-    const hits=lines.map((line,i)=>({line,i})).filter(x=>/quoteArgs\[[0-9]|buildProtocol|FEE_TYPE_PROTOCOL|_domainSeparator|_HASHED_NAME|_HASHED_VERSION|TYPEHASH|_verifySignedQuote|_verifyExpiry|isTrustedQuoteSigner|_buildForwardFeeRequest|_buildProtocolFeeRequest/.test(x.line)).slice(0,60);
+    const hits=lines.map((line,i)=>({line,i})).filter(x=>/quoteArgs\[[0-9]|buildProtocol|FEE_TYPE_PROTOCOL|_domainSeparator|_HASHED_NAME|_HASHED_VERSION|TYPEHASH|_verifySignedQuote|_verifyExpiry|isTrustedQuoteSigner|_buildForwardFeeRequest|_buildProtocolFeeRequest|buildForwardFeeRequest|request.required/.test(x.line)).slice(0,60);
     snippets.push({file,excerpts:hits.map(({i})=>({line:i+1,context:lines.slice(Math.max(0,i-2),i+8).join('\n')}))});
    }
    return {runtimeMatch:result.runtimeMatch,sourceFiles:Object.keys(result.sources??{}),snippets,feeAbi:(result.abi??[]).filter((x:any)=>x.type==='function'&&/quote|signer/i.test(x.name))};

@@ -62,3 +62,13 @@ test('review binding rejects modified transaction data, wallet, target, chain or
 test('reject mismatched forwarding or protocol fee arguments',()=>{
  for(const items of [[{...forward,quoteArgsHash:protocol.quoteArgsHash},protocol],[forward,{...protocol,quoteArgsHash:forward.quoteArgsHash}]])assert.throws(()=>buildEurcSourcePlan(request,registry,quote(request,items),133n,now),/fee arguments mismatch/);
 });
+
+test('manual quote omits forwarding, remains explicitly bound to requested delivery mode',()=>{
+ const r={...request,delivery:'manual' as const};
+ assert.deepEqual(directEurcQuoteRequest(r).body.requests,[]);
+ const q={...quote(request,[protocol]),request:r};
+ const plan=buildEurcSourcePlan(r,registry,q,10n,now);
+ assert.equal(plan.nativeFeeWei,10n);assert.equal(plan.executionAuthorized,false);
+ assert.throws(()=>buildEurcSourcePlan(request,registry,q,133n,now),/intent mismatch/);
+ assert.throws(()=>buildEurcSourcePlan(r,registry,{...quote(),request:r},133n,now),/Unsupported/);
+});

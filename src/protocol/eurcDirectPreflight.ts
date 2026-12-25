@@ -114,6 +114,11 @@ export async function inspectEurcProtocolFee(request:EurcDirectRequest){
  if(!signature.quoteSignatureVerified||!expiry.expiryVerified||Date.now()-result.quote.requestedAt>120000)throw Error('Circle fee quote expired or could not be verified; calculate again');
  return {...result,signature,expiry};
 }
+export function eurcFundingEstimate(balance:bigint,actionCost:bigint,remainingQuotedFee:bigint){
+ if([balance,actionCost,remainingQuotedFee].some(x=>x<0n))throw Error('Invalid ETH funding observation');
+ const minimum=actionCost+remainingQuotedFee;
+ return {minimumWei:minimum,shortfallWei:balance<minimum?minimum-balance:0n,sufficient:balance>=minimum};
+}
 export async function inspectEurcDirectPreflight(request:EurcDirectRequest,maxProtocolFeeWei:bigint,reviewedQuote?:EurcBoundQuote){
  const snapshot={...request};
  const amount=validateStablecoinAmount(snapshot.amount);
@@ -132,11 +137,11 @@ export async function inspectEurcDirectPreflight(request:EurcDirectRequest,maxPr
  const action:'transfer'|'approval'=wallet.allowance===amount?'transfer':'approval';
  const selected=action==='transfer'?plan.transfer:plan.approval;
  const gas=await estimateAction(snapshot.source,selected,action==='approval');
- if(wallet.nativeBalance<gas.estimatedTotalWei+(action==='approval'?plan.nativeFeeWei:0n))throw Error('Insufficient native balance for quoted fee and estimated action gas');
+ const funding=eurcFundingEstimate(wallet.nativeBalance,gas.estimatedTotalWei,action==='approval'?plan.nativeFeeWei:0n);
  const signature=await verifyEurcQuoteSignature(snapshot.source,quote.signedQuote);
  const expiry=await verifyEurcQuoteDeadline(snapshot.source,plan.quoteExpiryRaw);
  if(Date.now()-quote.requestedAt>120000)throw Error('Quote expired during preflight; request a fresh quote');
- return {request:snapshot,quote,plan,sourceIdentity,destinationIdentity,wallet,fastCapacity,action,gas,expiry,signature,fullTransferFeeEstimateAvailable:action==='transfer',executionAuthorized:false as const};
+ return {request:snapshot,quote,plan,sourceIdentity,destinationIdentity,wallet,fastCapacity,action,gas,funding,expiry,signature,fullTransferFeeEstimateAvailable:action==='transfer',executionAuthorized:false as const};
 }
 // A successful RPC simulation is evidence only. Approval-first requires a
 // second fresh quote and transfer simulation. Base L1 future fee ceiling and

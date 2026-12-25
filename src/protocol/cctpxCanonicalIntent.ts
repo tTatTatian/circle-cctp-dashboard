@@ -15,7 +15,8 @@ export async function inspectCanonicalCctpxIntent(client:PublicClient,input:{has
  const finalized=await client.getBlock({blockTag:'finalized'});
  if(finalized.number===null||receipt.blockNumber>finalized.number)throw new Error('Source transfer not finalized');
  const code=await client.getCode({address:tx.from,blockNumber:receipt.blockNumber});
- const direct=(!code||code==='0x')&&tx.to?.toLowerCase()===cctpxServiceAddresses[input.environment].toLowerCase()&&tx.from.toLowerCase()===input.intent.wallet.toLowerCase();
+ const delegated=typeof code==='string'&&/^0xef0100[0-9a-f]{40}$/i.test(code)&&code.slice(8)!=='0'.repeat(40);
+ const direct=(!code||code==='0x'||delegated)&&tx.to?.toLowerCase()===cctpxServiceAddresses[input.environment].toLowerCase()&&tx.from.toLowerCase()===input.intent.wallet.toLowerCase();
  if(!direct&&!input.settlementOnlyContractSource)throw new Error('Contract-mediated source requires separate authorization');
  let call:{from:Address;to:Address;input:Hex};
  if(direct&&tx.to)call={from:tx.from,to:tx.to,input:tx.input};
