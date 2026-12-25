@@ -1,3 +1,4 @@
+import {getEurcDirectForwardStatus} from './protocol/eurcDirectForwardStatus';
 import {simulateImportedEurcRedemption} from './protocol/cctpxRedemptionSimulation';
 import {lookupCctpxAttestation} from './protocol/cctpxAttestationLookup';
 import {inspectCctpxForwardEvidence} from './protocol/cctpxForwardEvidence';
@@ -282,6 +283,12 @@ export function EurcRecovery(){
   const provider=(window as Window & {ethereum?:EIP1193Provider}).ethereum;
   if(!provider)throw Error('Open in the original wallet browser');
   const saved=JSON.parse(localStorage.getItem('circle-mainnet-intent:'+id)??'null');
+  if(saved?.adapter==='eurc-direct-v1'){
+   const record=new TransferJournal(localStorage,'mainnet').list().find(r=>r.id===id);
+   if(!record?.sourceTx||getAddress(await currentWallet(provider))!==getAddress(saved.review.wallet))throw Error('Original connected EURC source required');
+   const observed=await getEurcDirectForwardStatus(saved.route.source,record.sourceTx as Hex);
+   setStatus('Circle attestation: '+observed.attestation+'; forwarding: '+observed.forwardState+(observed.destinationCandidate?'; unverified destination candidate '+observed.destinationCandidate:'')+'. Use direct EURC review to authenticate settlement. No transaction submitted.');return;
+  }
   const source=destinationReceiptClients(saved.route.source).clients[0],destination=destinationReceiptClients(saved.route.destination).clients[0];
   const result=await inspectAndPollCctpx(source,destination,provider,id);
   setStatus(result.decision==='polled'?'Forward-only SDK recovery returned. Inspect updated evidence; no new burn authorized.':result.decision==='await-attestation'?'Awaiting Circle attestation.':'Destination nonce consumed — inspect existing delivery.');
