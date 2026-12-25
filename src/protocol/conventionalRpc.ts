@@ -21,13 +21,14 @@ export function transportUnavailable(e:unknown){
  const details=errorDetails(e);
  // A real execution revert or decoded contract mismatch is not an outage.
  if(/ContractFunctionRevertedError|ExecutionRevertedError|execution reverted|invalid opcode|insufficient funds|nonce too low/i.test(details))return false;
- return /HttpRequestError|RpcRequestError|InvalidRequestRpcError|MethodNotFoundRpcError|TimeoutError|SocketError|AbortError|Failed to fetch|fetch failed|Load failed|NetworkError|network error|timed out|timeout|rate.limit|too many requests|\b429\b|\b502\b|\b503\b|\b504\b|\b403\b|\b401\b|batch.{0,40}(not supported|disabled|limit|invalid)|invalid request|method not found|missing response|invalid JSON|temporarily unavailable|limit exceeded|gateway timeout/i.test(details);
+ return /BlockNotFoundError|TransactionReceiptNotFoundError|HttpRequestError|RpcRequestError|InvalidRequestRpcError|MethodNotFoundRpcError|TimeoutError|SocketError|AbortError|Failed to fetch|fetch failed|Load failed|NetworkError|network error|timed out|timeout|rate.limit|too many requests|\b429\b|\b502\b|\b503\b|\b504\b|\b403\b|\b401\b|batch.{0,40}(not supported|disabled|limit|invalid)|invalid request|method not found|missing response|invalid JSON|temporarily unavailable|limit exceeded|gateway timeout/i.test(details);
 }
 function reason(e:unknown){
  const d=errorDetails(e);
  if(/429|rate.limit|too many requests/i.test(d))return 'rate limited';
  if(/timeout|timed out|AbortError/i.test(d))return 'timed out';
  if(/403|401/i.test(d))return 'access denied';
+ if(/BlockNotFoundError|TransactionReceiptNotFoundError/.test(d))return 'historical block or receipt unavailable';
  if(/fetch|network/i.test(d))return 'network/CORS unavailable';
  return 'RPC transport unavailable';
 }

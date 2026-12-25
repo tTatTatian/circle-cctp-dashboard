@@ -57,3 +57,10 @@ test('scanner cooldown expires after a bounded delay and resets after a quiet pe
  policy.rateLimit('one',130000);
  assert.equal(policy.available('one',134000),true);
 });
+
+test('missing block or receipt is no observation, while a canonical hash mismatch still blocks verification',async()=>{
+ const unavailable=Object.assign(new Error('Block at number could not be found'),{name:'BlockNotFoundError'});
+ assert.equal(transportUnavailable(unavailable),true);
+ assert.deepEqual(await firstTwoIndependent([{host:'lagging',read:async()=>{throw unavailable;}},{host:'one',read:async()=>1},{host:'two',read:async()=>1}],'anchor'),[1,1]);
+ assert.equal(transportUnavailable(new Error('Noncanonical receipt block hash mismatch')),false);
+});
