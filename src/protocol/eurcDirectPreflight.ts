@@ -1,4 +1,5 @@
 import {decodeFunctionResult,getAddress,keccak256,parseAbi,serializeTransaction,size} from 'viem';
+import {verifyEurcQuoteDeadline} from './eurcQuoteDeadline';
 import {quoteEurcDirect,type EurcDirectRequest,type EurcPlannedCall} from './eurcDirectPlan';
 import {fetchMainnetEurcRegistry,mainnetEurcTokenId} from './cctpxRegistry';
 import {verifyCctpxContractIdentity} from './cctpxContractIdentity';
@@ -115,8 +116,9 @@ export async function inspectEurcDirectPreflight(request:EurcDirectRequest,maxPr
  const selected=action==='transfer'?plan.transfer:plan.approval;
  const gas=await estimateAction(snapshot.source,selected,action==='approval');
  if(wallet.nativeBalance<gas.estimatedTotalWei+(action==='approval'?plan.nativeFeeWei:0n))throw Error('Insufficient native balance for quoted fee and estimated action gas');
+ const expiry=await verifyEurcQuoteDeadline(snapshot.source,plan.quoteExpiryRaw);
  if(Date.now()-quote.requestedAt>120000)throw Error('Quote expired during preflight; request a fresh quote');
- return {request:snapshot,quote,plan,sourceIdentity,destinationIdentity,wallet,fastCapacity,action,gas,fullTransferFeeEstimateAvailable:action==='transfer',executionAuthorized:false as const};
+ return {request:snapshot,quote,plan,sourceIdentity,destinationIdentity,wallet,fastCapacity,action,gas,expiry,fullTransferFeeEstimateAvailable:action==='transfer',executionAuthorized:false as const};
 }
 // A successful RPC simulation is evidence only. Approval-first requires a
 // second fresh quote and transfer simulation. Base L1 future fee ceiling and

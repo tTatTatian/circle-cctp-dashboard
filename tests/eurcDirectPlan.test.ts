@@ -10,10 +10,12 @@ const now=1700000000000;
 const request={source:6,destination:0,wallet,recipient:wallet,amount:'1.25',speed:'SLOW' as 'FAST'|'SLOW'};
 const registry={tokenId:mainnetEurcTokenId,decimals:6,executionAuthorized:false as const,deployments:[{domainId:6,tokenAddress:'0x60a3e35cc302bfa44cb288bc5a4f316fdb1adb42'},{domainId:0,tokenAddress:'0x1abaea1f7c830bd89acc67ec4af516284b1bc33c'}].map(d=>({...d,tokenId:mainnetEurcTokenId,tokenManagerAddress:'0x8c27579e24f9f19d96724e19fc059dacd1469e10',enabled:true,decimals:6}))};
 const schema=parseAbiParameters('((string quoteType, bytes32 quoteArgsHash, uint256 amount)[] items, uint256 expiry, address feeToken, uint256 nonce, bytes signature) quote');
-const forward={quoteType:'FORWARD',quoteArgsHash:('0x'+'11'.repeat(32)) as Hex,amount:123n};
-const protocol={quoteType:'PROTOCOL',quoteArgsHash:('0x'+'33'.repeat(32)) as Hex,amount:10n};
+const hashArgs=(args:string[])=>keccak256(encodeAbiParameters(parseAbiParameters('string[]'),[args]));
+const forward={quoteType:'FORWARD',quoteArgsHash:hashArgs(['0','TransferMessage','0x'+'0'.repeat(64),'false','',wallet]),amount:123n};
+const forwardFor=(r:typeof request)=>({...forward,quoteArgsHash:hashArgs([String(r.destination),'TransferMessage','0x'+'0'.repeat(64),'false','',r.recipient.toLowerCase()])});
+const protocol={quoteType:'PROTOCOL',quoteArgsHash:hashArgs([mainnetEurcTokenId]),amount:10n};
 function pre(r:typeof request){return {quoteType:'PRE_FINALITY',quoteArgsHash:keccak256(encodeAbiParameters(parseAbiParameters('string[]'),[[mainnetEurcTokenId,'1250000',String(r.destination)]])),amount:456n};}
-function quote(r:typeof request=request,items=r.speed==='FAST'?[forward,pre(r),protocol]:[forward,protocol]){
+function quote(r:typeof request=request,items=r.speed==='FAST'?[forwardFor(r),pre(r),protocol]:[forwardFor(r),protocol]){
  return {request:{...r},requestedAt:now,feeTotalAmount:String(items.reduce((sum,i)=>sum+i.amount,0n)),signedQuote:('0x01'+encodeAbiParameters(schema,[{items,expiry:2000000000n,feeToken:zeroAddress,nonce:0n,signature:('0x'+'22'.repeat(65)) as Hex}]).slice(2)) as Hex};
 }
 test('Standard and Fast quote requests target Circle directly and use exact six-decimal units',()=>{
@@ -55,4 +57,8 @@ test('review binding rejects modified transaction data, wallet, target, chain or
  const {transfer}=buildEurcSourcePlan(request,registry,quote(),133n,now);
  assert.doesNotThrow(()=>assertExactEurcPlannedCall(transfer,{...transfer}));
  for(const changed of [{...transfer,value:134n},{...transfer,chainId:1},{...transfer,from:other},{...transfer,to:other},{...transfer,data:'0x00' as Hex}])assert.throws(()=>assertExactEurcPlannedCall(transfer,changed),/differs/);
+});
+
+test('reject mismatched forwarding or protocol fee arguments',()=>{
+ for(const items of [[{...forward,quoteArgsHash:protocol.quoteArgsHash},protocol],[forward,{...protocol,quoteArgsHash:forward.quoteArgsHash}]])assert.throws(()=>buildEurcSourcePlan(request,registry,quote(request,items),133n,now),/fee arguments mismatch/);
 });

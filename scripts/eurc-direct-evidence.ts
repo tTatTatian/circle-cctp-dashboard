@@ -1,3 +1,4 @@
+import {verifyEurcQuoteDeadline} from '../src/protocol/eurcQuoteDeadline';
 import {decodeCctpxSignedQuote} from '../src/protocol/cctpxSignedQuote';
 import {mainnetEurcTokenId} from '../src/protocol/cctpxRegistry';
 import {directEurcQuoteRequest,quoteEurcDirect} from '../src/protocol/eurcDirectPlan';
@@ -34,13 +35,14 @@ async function main(){
    });
    await check('direct Iris quote',source+'→'+destination+' '+speed,async()=>{
     const {plan}=await quoteEurcDirect({source,destination,amount:'1',wallet,recipient:wallet,speed},10n**18n);
-    return {nativeFeeWei:plan.nativeFeeWei,nativePreFinalityFeeWei:plan.nativePreFinalityFeeWei,quoteHash:plan.quoteHash,quoteExpiryRaw:plan.quoteExpiryRaw,executionAuthorized:false};
+    const expiry=await verifyEurcQuoteDeadline(source,plan.quoteExpiryRaw);
+    return {expiry,forwardArgsVerified:plan.forwardArgsVerified,nativeFeeWei:plan.nativeFeeWei,nativePreFinalityFeeWei:plan.nativePreFinalityFeeWei,quoteHash:plan.quoteHash,quoteExpiryRaw:plan.quoteExpiryRaw,executionAuthorized:false};
    });
   }
  }
- for(const address of ['0x0931dC7Af6d6b113C93016a59f3016E3405848Cd','0x3efBD12C6BE0F0603f144b86097922230AF89157']){
-  await check('Sourcify fee-source excerpts',address,async()=>{
-   const response=await fetch('https://sourcify.dev/server/v2/contract/1/'+address+'?fields=sources,abi,runtimeBytecode',{signal:AbortSignal.timeout(30000),redirect:'error'});
+ for(const chain of [1,8453])for(const address of ['0x0931dC7Af6d6b113C93016a59f3016E3405848Cd','0x3efBD12C6BE0F0603f144b86097922230AF89157']){
+  await check('Sourcify fee-source excerpts',chain+':'+address,async()=>{
+   const response=await fetch('https://sourcify.dev/server/v2/contract/'+chain+'/'+address+'?fields=sources,abi,runtimeBytecode',{signal:AbortSignal.timeout(30000),redirect:'error'});
    if(!response.ok)throw Error('HTTP '+response.status);
    const result=await response.json(),snippets:unknown[]=[];
    for(const [file,value] of Object.entries(result.sources??{})){
@@ -48,7 +50,7 @@ async function main(){
     const text=typeof value==='string'?value:(value as {content?:string})?.content;
     if(!text)continue;
     const lines=text.split('\n');
-    const hits=lines.map((line,i)=>({line,i})).filter(x=>/quoteArgs\[[0-9]|buildProtocol|FEE_TYPE_PROTOCOL|_domainSeparator|TYPEHASH|_verifySignedQuote|_verifyExpiry|isTrustedQuoteSigner|_buildForwardFeeRequest|_buildProtocolFeeRequest/.test(x.line)).slice(0,60);
+    const hits=lines.map((line,i)=>({line,i})).filter(x=>/quoteArgs\[[0-9]|buildProtocol|FEE_TYPE_PROTOCOL|_domainSeparator|_HASHED_NAME|_HASHED_VERSION|TYPEHASH|_verifySignedQuote|_verifyExpiry|isTrustedQuoteSigner|_buildForwardFeeRequest|_buildProtocolFeeRequest/.test(x.line)).slice(0,60);
     snippets.push({file,excerpts:hits.map(({i})=>({line:i+1,context:lines.slice(Math.max(0,i-2),i+8).join('\n')}))});
    }
    return {runtimeMatch:result.runtimeMatch,sourceFiles:Object.keys(result.sources??{}),snippets,feeAbi:(result.abi??[]).filter((x:any)=>x.type==='function'&&/quote|signer/i.test(x.name))};

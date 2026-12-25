@@ -1,4 +1,4 @@
-import {encodeFunctionData,getAddress,keccak256,parseAbi,zeroAddress,zeroHash,type Address,type Hex} from 'viem';
+import {encodeAbiParameters,parseAbiParameters,encodeFunctionData,getAddress,keccak256,parseAbi,zeroAddress,zeroHash,type Address,type Hex} from 'viem';
 import {validateStablecoinAmount} from './bridgeKit';
 import {cctpxServiceAddresses,cctpxTransferAbi,decodeCctpxDirectTransfer} from './cctpxDecoder';
 import {decodeCctpxSignedQuote} from './cctpxSignedQuote';
@@ -50,6 +50,12 @@ export function buildEurcSourcePlan(request:EurcDirectRequest,registry:Registry,
  const decodedQuote=decodeCctpxSignedQuote(parsed.signedQuote);
  const allowed=request.speed==='FAST'?['FORWARD','PRE_FINALITY','PROTOCOL']:['FORWARD','PROTOCOL'];
  if(decodedQuote.items.length!==allowed.length||allowed.some(type=>!decodedQuote.items.some(i=>i.quoteType===type))||decodedQuote.feeToken.toLowerCase()!==zeroAddress)throw Error('Unsupported CCTPx quote items or fee currency');
+ // Verified FeeUtils.sol: FORWARD binds recipient, domain, no caller/hook;
+ // PROTOCOL binds the exact registered token ID. See evidence run 51793094999.
+ const hashArgs=(args:string[])=>keccak256(encodeAbiParameters(parseAbiParameters('string[]'),[args]));
+ const forwardHash=hashArgs([String(request.destination),'TransferMessage',zeroHash,'false','',recipient.toLowerCase()]);
+ const protocolHash=hashArgs([mainnetEurcTokenId.toLowerCase()]);
+ if(decodedQuote.items.find(i=>i.quoteType==='FORWARD')?.quoteArgsHash.toLowerCase()!==forwardHash||decodedQuote.items.find(i=>i.quoteType==='PROTOCOL')?.quoteArgsHash.toLowerCase()!==protocolHash)throw Error('EURC signed quote fee arguments mismatch');
  const fee=BigInt(parsed.feeTotalAmount);
  if(maxProtocolFeeWei<0n||maxProtocolFeeWei>uintMax||fee>maxProtocolFeeWei||decodedQuote.items.reduce((sum,i)=>sum+i.amount,0n)!==fee)throw Error('EURC fee exceeds reviewed cap or quoted total differs');
  const service=getAddress(cctpxServiceAddresses.mainnet),source=endpoints[request.source];
@@ -58,9 +64,8 @@ export function buildEurcSourcePlan(request:EurcDirectRequest,registry:Registry,
  if(!matchEurcIntent(request,decoded,registry))throw Error('EURC source calldata mismatch');
  const feePolicy=inspectCctpxNativeFeePolicy(decoded);
  const approval:EurcPlannedCall={chainId:source.chainId,from:wallet,to:source.token,value:0n,data:encodeFunctionData({abi:approveAbi,functionName:'approve',args:[manager,amount]})};
- // Fee quote bytes are bound to this plan. Signature, FORWARD argument
- // semantics, expiry flags, onchain manager and gas still need verification.
- return {approval,transfer,amount,manager,nativeFeeWei:fee,nativePreFinalityFeeWei:feePolicy.nativePreFinalityFee,quoteExpiryRaw:decodedQuote.expiry,quoteHash:keccak256(parsed.signedQuote),quoteSignatureVerified:false as const,forwardArgsVerified:false as const,executionAuthorized:false as const};
+ // Fee quote bytes are bound to this plan. Signature, expiry flags, onchain manager and gas still need verification.
+ return {approval,transfer,amount,manager,nativeFeeWei:fee,nativePreFinalityFeeWei:feePolicy.nativePreFinalityFee,quoteExpiryRaw:decodedQuote.expiry,quoteHash:keccak256(parsed.signedQuote),quoteSignatureVerified:false as const,forwardArgsVerified:true as const,executionAuthorized:false as const};
 }
 export async function quoteEurcDirect(request:EurcDirectRequest,maxProtocolFeeWei:bigint){
  const snapshot={...request};
