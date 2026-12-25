@@ -7,6 +7,9 @@ import {archiveRejectedEurcSourceAction,getEurcSourceReservation,reserveEurcSour
 import {validateStablecoinAmount} from './bridgeKit';
 // Release remains separate from implementation. Enable only after review, CI and recovery gate.
 export const eurcSourceExecutionEnabled:boolean=false;
+// Route-specific release evidence. Base→Ethereum historical proof: Actions 51795924646 attempt 2.
+export const eurcCanaryRoutes:readonly string[]=['6:0'];
+export function eurcSourceRouteEnabled(source:number,destination:number){return eurcSourceExecutionEnabled&&eurcCanaryRoutes.includes(source+':'+destination);}
 export const eurcSourceCanaryLimit=1000000n;
 const isHash=(x:unknown):x is Hex=>typeof x==='string'&&/^0x[0-9a-f]{64}$/i.test(x);
 const intentKey=(id:string)=>'circle-mainnet-intent:'+id;
@@ -53,7 +56,7 @@ function persistNew(storage:JournalStorage,review:EurcReview,id:string){
  if(journal.list().find(r=>r.id===id)?.state!=='submitted')throw Error('EURC journal persistence failed');
 }
 export async function submitReviewedEurcSource(provider:EIP1193Provider,review:EurcReview,feeCap:bigint,baseDataFeeAcknowledged:boolean){
- if(!eurcSourceExecutionEnabled)throw Error('EURC source execution release not enabled');
+ if(!eurcSourceRouteEnabled(review.request.source,review.request.destination))throw Error('EURC source execution release not enabled for this route');
  if(validateStablecoinAmount(review.request.amount)>eurcSourceCanaryLimit)throw Error('Initial EURC canary limit is 1 EURC');
  return withRecoveryLock(async()=>{
   const storage=window.localStorage,journal=new TransferJournal(storage,'mainnet');

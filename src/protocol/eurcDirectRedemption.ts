@@ -1,4 +1,5 @@
 import {getAddress,toHex,keccak256,type EIP1193Provider,type Hex} from 'viem';
+import {eurcSourceRouteEnabled} from './eurcSourceExecution';
 import {currentWallet,requireAgreement} from './conventionalCctp';
 import {TransferJournal} from './journal';
 import {getEurcSourceReservation} from './eurcSourceReservation';
@@ -42,7 +43,7 @@ export function buildEurcRedemptionWalletRequest(review:EurcRedemptionReview,fre
  return {from:review.intent.wallet,to:review.simulation.transmitter,data:review.simulation.calldata,value:'0x0' as const,chainId:toHex(review.intent.destination===6?8453:1),nonce:toHex(review.walletNonce),gas:toHex(review.gas),gasPrice:toHex(review.gasPrice)};
 }
 export async function submitDirectEurcRedemption(provider:EIP1193Provider,review:EurcRedemptionReview,baseFeeAck:boolean){
- if(!eurcDirectRedemptionEnabled)throw Error('Direct EURC destination redemption release not enabled');
+ if(!eurcDirectRedemptionEnabled||!eurcSourceRouteEnabled(review.intent.source,review.intent.destination))throw Error('Direct EURC destination redemption release not enabled for this route');
  return withRecoveryLock(async()=>{
   const chain=review.intent.destination===6?8453:1;
   const check=async()=>{if(await currentWallet(provider)!==review.intent.wallet||BigInt(await provider.request({method:'eth_chainId'}))!==BigInt(chain))throw Error('Connect original wallet on the destination network');};

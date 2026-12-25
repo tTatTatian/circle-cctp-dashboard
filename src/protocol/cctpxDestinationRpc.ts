@@ -48,14 +48,14 @@ export function validateChainstackArchiveUrl(value:string){
  if(parsed.protocol!=='https:'||!/(^|\.)(chainstack|chainstacklabs)\.com$/i.test(parsed.hostname)||parsed.username||parsed.password||parsed.hash||!parsed.pathname||parsed.pathname==='/')throw Error('Enter a private Chainstack HTTPS RPC URL');
  return trimmed;
 }
-export function settlementReceiptClients(domain:number,archive?:EurcArchiveSession){
+export function settlementReceiptClients(domain:number,archive?:EurcArchiveSession):{chainId:number;clients:PublicClient[]}{
  const fallback=destinationReceiptClients(domain);
  const value=domain===0?archive?.ethereum:archive?.base;
  if(!value?.trim())return fallback;
  const url=validateChainstackArchiveUrl(value);
- const chain=domain===0?mainnet:base;
+ const chainId=domain===0?1:8453;
  // The second independent operator is dRPC, never another URL for the same Chainstack node.
- return {chainId:chain.id,clients:[fallback.clients[1],createPublicClient({chain,transport:http(url,{timeout:20000,retryCount:0,fetchFn:pacedFetch(url)})})]};
+ return {chainId,clients:[fallback.clients[1],createPublicClient({transport:http(url,{timeout:20000,retryCount:0,fetchFn:pacedFetch(url)})})]};
 }
 export function safeArchiveError(error:unknown,archive?:EurcArchiveSession){
  // viem errors may include full private URLs, so never expose a raw message if an archive endpoint was supplied.
