@@ -113,7 +113,7 @@ export async function inspectEurcDirectPreflight(request:EurcDirectRequest,maxPr
  const fastCapacity=snapshot.speed==='FAST'?await liveEurcFastCapacity(amount):null;
  const {quote,plan}=reviewedQuote?{quote:reviewedQuote,plan:buildEurcSourcePlan(snapshot,registry,reviewedQuote,maxProtocolFeeWei)}:await quoteEurcDirect(snapshot,maxProtocolFeeWei);
  if(wallet.allowance!==0n&&wallet.allowance!==amount)throw Error('Existing allowance differs from exact amount; revoke it before a new review');
- const action=wallet.allowance===amount?'transfer':'approval';
+ const action:'transfer'|'approval'=wallet.allowance===amount?'transfer':'approval';
  const selected=action==='transfer'?plan.transfer:plan.approval;
  const gas=await estimateAction(snapshot.source,selected,action==='approval');
  if(wallet.nativeBalance<gas.estimatedTotalWei+(action==='approval'?plan.nativeFeeWei:0n))throw Error('Insufficient native balance for quoted fee and estimated action gas');

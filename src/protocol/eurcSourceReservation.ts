@@ -4,12 +4,12 @@ import {independentRead} from './conventionalRpc';
 import {requireAgreement} from './conventionalCctp';
 import type {JournalStorage} from './journal';
 
-type Action='approval'|'transfer';
+export type EurcSourceAction='approval'|'transfer';
 type Plan=ReturnType<typeof buildEurcSourcePlan>;
 type StoredCall=Omit<EurcPlannedCall,'value'>&{value:string};
-type Reservation={version:1;id:string;action:Action;nonce:number;call:StoredCall;createdAt:number;hash?:Hex;finalizedBlockHash?:Hex};
+export type EurcSourceReservation={version:1;id:string;action:EurcSourceAction;nonce:number;call:StoredCall;createdAt:number;hash?:Hex;finalizedBlockHash?:Hex};
 const isHash=(v:unknown):v is Hex=>typeof v==='string'&&/^0x[0-9a-f]{64}$/i.test(v);
-const key=(id:string,action:Action)=>{
+const key=(id:string,action:EurcSourceAction)=>{
  if(!/^[a-zA-Z0-9-]{1,128}$/.test(id)||!['approval','transfer'].includes(action))throw Error('Invalid EURC source reservation identity');
  return 'circle-eurc-source-action-v1:'+id+':'+action;
 };
@@ -18,14 +18,14 @@ function decode(c:StoredCall):EurcPlannedCall{
  if(!c||![1,8453].includes(c.chainId)||!/^0x(?:[0-9a-f]{2})+$/i.test(c.data)||!/^\d+$/.test(c.value))throw Error('Invalid reserved EURC call');
  return {...c,from:getAddress(c.from),to:getAddress(c.to),value:BigInt(c.value)};
 }
-function read(storage:JournalStorage,id:string,action:Action){
+function read(storage:JournalStorage,id:string,action:EurcSourceAction){
  const raw=storage.getItem(key(id,action));
  if(raw===null)return null;
- const row=JSON.parse(raw) as Reservation;
+ const row=JSON.parse(raw) as EurcSourceReservation;
  if(!row||row.version!==1||row.id!==id||row.action!==action||!Number.isSafeInteger(row.nonce)||row.nonce<0||!Number.isSafeInteger(row.createdAt)||row.hash!==undefined&&!isHash(row.hash)||row.finalizedBlockHash!==undefined&&(!row.hash||!isHash(row.finalizedBlockHash)))throw Error('Malformed EURC source reservation');
  decode(row.call);return {raw,row};
 }
-function write(storage:JournalStorage,id:string,action:Action,row:Reservation){
+function write(storage:JournalStorage,id:string,action:EurcSourceAction,row:EurcSourceReservation){
  const k=key(id,action),raw=JSON.stringify(row);
  storage.setItem(k,raw);
  if(storage.getItem(k)!==raw)throw Error('EURC source reservation persistence failed');
@@ -33,7 +33,7 @@ function write(storage:JournalStorage,id:string,action:Action,row:Reservation){
 }
 // Caller must hold the common cross-tab recovery lock. A reservation is
 // persisted before any future wallet invocation and never expires automatically.
-export function reserveEurcSourceAction(storage:JournalStorage,id:string,action:Action,plan:Plan,nonce:number){
+export function reserveEurcSourceAction(storage:JournalStorage,id:string,action:EurcSourceAction,plan:Plan,nonce:number){
  if(!Number.isSafeInteger(nonce)||nonce<0)throw Error('Invalid reviewed wallet nonce');
  if(read(storage,id,action))throw Error('EURC source action already reserved; reconcile before repeating');
  if(action==='approval'&&read(storage,id,'transfer'))throw Error('EURC transfer already reserved');
@@ -45,13 +45,13 @@ export function reserveEurcSourceAction(storage:JournalStorage,id:string,action:
  }
  return write(storage,id,action,{version:1,id,action,nonce,call:encode(plan[action]),createdAt:Date.now()});
 }
-export function recordEurcSourceActionHash(storage:JournalStorage,id:string,action:Action,hash:Hex){
+export function recordEurcSourceActionHash(storage:JournalStorage,id:string,action:EurcSourceAction,hash:Hex){
  const entry=read(storage,id,action);
  if(!entry||!isHash(hash)||entry.row.hash&&entry.row.hash.toLowerCase()!==hash.toLowerCase())throw Error('Missing reservation or conflicting source hash');
  if(entry.row.hash)return entry.row;
  return write(storage,id,action,{...entry.row,hash:hash.toLowerCase() as Hex});
 }
-export async function verifyReservedEurcSourceAction(storage:JournalStorage,id:string,action:Action,hash:Hex){
+export async function verifyReservedEurcSourceAction(storage:JournalStorage,id:string,action:EurcSourceAction,hash:Hex){
  const entry=read(storage,id,action);
  if(!entry||!isHash(hash)||entry.row.hash&&entry.row.hash.toLowerCase()!==hash.toLowerCase())throw Error('No matching reserved EURC action');
  const expected=decode(entry.row.call),domain=expected.chainId===8453?6:0;
@@ -67,3 +67,5 @@ export async function verifyReservedEurcSourceAction(storage:JournalStorage,id:s
  return write(storage,id,action,{...entry.row,hash:proof.hash,finalizedBlockHash:proof.blockHash});
 }
 // A reservation is not an execution grant; no wallet invocation occurs here.
+
+export function getEurcSourceReservation(storage:JournalStorage,id:string,action:EurcSourceAction){return read(storage,id,action)?.row??null;}
