@@ -61,8 +61,8 @@ async function main(){
     const text=typeof value==='string'?value:(value as {content?:string})?.content;
     if(!text)continue;
     const lines=text.split('\n');
-    const hits=lines.map((line,i)=>({line,i})).filter(x=>/quoteArgs\[[0-9]|buildProtocol|FEE_TYPE_PROTOCOL|_domainSeparator|_HASHED_NAME|_HASHED_VERSION|TYPEHASH|_verifySignedQuote|_verifyExpiry|isTrustedQuoteSigner|_buildForwardFeeRequest|_buildProtocolFeeRequest|buildForwardFeeRequest|request.required/.test(x.line)).slice(0,60);
-    snippets.push({file,excerpts:hits.map(({i})=>({line:i+1,context:lines.slice(Math.max(0,i-2),i+8).join('\n')}))});
+    const hits=lines.map((line,i)=>({line,i})).filter(x=>/quoteArgs\[[0-9]|buildProtocol|FEE_TYPE_PROTOCOL|_domainSeparator|_HASHED_NAME|_HASHED_VERSION|TYPEHASH|_verifySignedQuote|_verifyExpiry|isTrustedQuoteSigner|_buildForwardFeeRequest|_buildProtocolFeeRequest|buildForwardFeeRequest|request.required|\.required\)|\.required &&|MissingQuote|buildTransferFeeRequests/.test(x.line)).slice(0,60);
+    snippets.push({file,excerpts:hits.map(({i})=>({line:i+1,context:lines.slice(Math.max(0,i-5),i+26).join('\n')}))});
    }
    return {runtimeMatch:result.runtimeMatch,sourceFiles:Object.keys(result.sources??{}),snippets,feeAbi:(result.abi??[]).filter((x:any)=>x.type==='function'&&/quote|signer/i.test(x.name))};
   });

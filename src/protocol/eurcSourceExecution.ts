@@ -14,18 +14,18 @@ export const eurcSourceCanaryLimit=1000000n;
 export const eurcManualExecutionEnabled:boolean=false;
 const isHash=(x:unknown):x is Hex=>typeof x==='string'&&/^0x[0-9a-f]{64}$/i.test(x);
 const intentKey=(id:string)=>'circle-mainnet-intent:'+id;
-type Saved={adapter:'eurc-direct-v1';route:{asset:'EURC';protocol:'CCTPX';source:number;destination:number;speed:'FAST'|'SLOW'};review:{wallet:string;recipient:string;amount:string;source:number;destination:number};};
+type Saved={adapter:'eurc-direct-v1';route:{asset:'EURC';protocol:'CCTPX';source:number;destination:number;speed:'FAST'|'SLOW';delivery?:'forward'|'manual'};review:{wallet:string;recipient:string;amount:string;source:number;destination:number};};
 function savedIntent(review:EurcReview):Saved{
- const {wallet,recipient,amount,source,destination,speed}=review.request;
- return {adapter:'eurc-direct-v1',route:{asset:'EURC',protocol:'CCTPX',source,destination,speed},review:{wallet:getAddress(wallet),recipient:getAddress(recipient),amount,source,destination}};
+ const {wallet,recipient,amount,source,destination,speed,delivery}=review.request;
+ return {adapter:'eurc-direct-v1',route:{asset:'EURC',protocol:'CCTPX',source,destination,speed,delivery:delivery??'forward'},review:{wallet:getAddress(wallet),recipient:getAddress(recipient),amount,source,destination}};
 }
 function readIntent(storage:JournalStorage,id:string):Saved{
  const raw=storage.getItem(intentKey(id));const row=JSON.parse(raw??'null');
- if(row?.adapter!=='eurc-direct-v1'||row.route?.asset!=='EURC'||row.route.protocol!=='CCTPX'||![0,6].includes(row.route.source)||row.route.destination!==(row.route.source===0?6:0)||!['FAST','SLOW'].includes(row.route.speed)||row.review?.source!==row.route.source||row.review.destination!==row.route.destination||getAddress(row.review.wallet)!==getAddress(row.review.recipient)||validateStablecoinAmount(row.review.amount)<=0n)throw Error('Malformed direct EURC intent; reconcile original request');
+ if(row?.adapter!=='eurc-direct-v1'||row.route?.asset!=='EURC'||row.route.protocol!=='CCTPX'||![0,6].includes(row.route.source)||row.route.destination!==(row.route.source===0?6:0)||!['FAST','SLOW'].includes(row.route.speed)||row.route.delivery!==undefined&&!['forward','manual'].includes(row.route.delivery)||row.review?.source!==row.route.source||row.review.destination!==row.route.destination||getAddress(row.review.wallet)!==getAddress(row.review.recipient)||validateStablecoinAmount(row.review.amount)<=0n)throw Error('Malformed direct EURC intent; reconcile original request');
  return row as Saved;
 }
 function exactIntent(a:Saved,b:Saved){
- return a.route.source===b.route.source&&a.route.destination===b.route.destination&&a.route.speed===b.route.speed&&getAddress(a.review.wallet)===getAddress(b.review.wallet)&&getAddress(a.review.recipient)===getAddress(b.review.recipient)&&validateStablecoinAmount(a.review.amount)===validateStablecoinAmount(b.review.amount);
+ return a.route.source===b.route.source&&a.route.destination===b.route.destination&&a.route.speed===b.route.speed&&(a.route.delivery??'forward')===(b.route.delivery??'forward')&&getAddress(a.review.wallet)===getAddress(b.review.wallet)&&getAddress(a.review.recipient)===getAddress(b.review.recipient)&&validateStablecoinAmount(a.review.amount)===validateStablecoinAmount(b.review.amount);
 }
 export function directEurcPending(storage:JournalStorage,wallet:string){
  const journal=new TransferJournal(storage,'mainnet');
