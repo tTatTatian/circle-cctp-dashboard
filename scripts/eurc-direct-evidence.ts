@@ -44,12 +44,12 @@ async function main(){
    if(!response.ok)throw Error('HTTP '+response.status);
    const result=await response.json(),snippets:unknown[]=[];
    for(const [file,value] of Object.entries(result.sources??{})){
-    if(!/FeeUtils|SignedQuoteLib|FeeManager\.sol|CrossChainTokenService\.sol/.test(file))continue;
+    if(!/FeeUtils|EIP712TypeHashes|SignedQuoteLib|FeeManager\.sol|CrossChainTokenService\.sol|EIP712Domain/.test(file))continue;
     const text=typeof value==='string'?value:(value as {content?:string})?.content;
     if(!text)continue;
     const lines=text.split('\n');
-    const hits=lines.map((line,i)=>({line,i})).filter(x=>/FORWARD|quoteArgsHash|PRE_FINALITY|expiry|verifyQuote|quoteSigner|collectFee/.test(x.line)).slice(0,24);
-    snippets.push({file,excerpts:hits.map(({i})=>({line:i+1,context:lines.slice(Math.max(0,i-2),i+4).join('\n')}))});
+    const hits=lines.map((line,i)=>({line,i})).filter(x=>/quoteArgs\[[0-9]|buildProtocol|FEE_TYPE_PROTOCOL|_domainSeparator|TYPEHASH|_verifySignedQuote|_verifyExpiry|isTrustedQuoteSigner|_buildForwardFeeRequest|_buildProtocolFeeRequest/.test(x.line)).slice(0,60);
+    snippets.push({file,excerpts:hits.map(({i})=>({line:i+1,context:lines.slice(Math.max(0,i-2),i+8).join('\n')}))});
    }
    return {runtimeMatch:result.runtimeMatch,sourceFiles:Object.keys(result.sources??{}),snippets,feeAbi:(result.abi??[]).filter((x:any)=>x.type==='function'&&/quote|signer/i.test(x.name))};
   });

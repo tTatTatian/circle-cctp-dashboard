@@ -20,11 +20,13 @@ export function parseEurcFastCapacity(payload:unknown){
  const raw=rows[0].allowance;
  if(typeof raw!=='string'&&typeof raw!=='number')throw Error('Invalid EURC fast capacity');
  const text=String(raw);
- if(!/^\d{1,72}(?:\.\d{1,6})?$/.test(text))throw Error('Invalid EURC fast capacity precision');
+ if(!/^\d{1,72}(?:\.\d{1,72})?$/.test(text))throw Error('Invalid EURC fast capacity precision');
  const [whole,fraction='']=text.split('.');
- const units=BigInt(whole)*1000000n+BigInt(fraction.padEnd(6,'0'));
+ const units=BigInt(whole)*1000000n+BigInt(fraction.slice(0,6).padEnd(6,'0'));
  if(units>(1n<<256n)-1n||(typeof raw==='number'&&units>maxSafe))throw Error('Unsafe EURC fast capacity magnitude');
- return units;
+ // Numeric JSON can round at a micro-unit boundary. Reserve one micro-unit
+ // when the API supplied more than six decimal places; strings floor exactly.
+ return typeof raw==='number'&&fraction.length>6&&units>0n?units-1n:units;
 }
 export async function liveEurcFastCapacity(amount:bigint){
  const response=await fetch('https://iris-api.circle.com/v2/cctpx/allowances',{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)});

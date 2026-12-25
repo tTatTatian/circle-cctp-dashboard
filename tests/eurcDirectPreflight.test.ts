@@ -6,7 +6,9 @@ const capacity=(allowance:unknown)=>({allowances:[{tokenId:mainnetEurcTokenId,al
 test('fast allowance is interpreted in EURC units, including six-decimal fractions',()=>{
  assert.equal(parseEurcFastCapacity(capacity('12.000001')),12000001n);
  assert.equal(parseEurcFastCapacity(capacity(0)),0n);
- for(const v of [-1,1e-8,NaN,Infinity,'1.0000001',9007199254740992])assert.throws(()=>parseEurcFastCapacity(capacity(v)));
+ assert.equal(parseEurcFastCapacity(capacity('1.0000001')),1000000n);
+ assert.equal(parseEurcFastCapacity(capacity(1698875.7545040462)),1698875754503n);
+ for(const v of [-1,1e-8,NaN,Infinity,9007199254740992])assert.throws(()=>parseEurcFastCapacity(capacity(v)));
  assert.throws(()=>parseEurcFastCapacity({allowances:[...capacity('1').allowances,...capacity('2').allowances]}),/ambiguous/);
 });
 test('combine independently estimated network fees and protocol fees in wei',()=>{

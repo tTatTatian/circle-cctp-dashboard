@@ -48,7 +48,7 @@ export function buildEurcSourcePlan(request:EurcDirectRequest,registry:Registry,
  if(!Number.isSafeInteger(now)||!Number.isSafeInteger(quote.requestedAt)||quote.requestedAt>now||now-quote.requestedAt>120000)throw Error('EURC quote requires fresh review');
  const parsed=parseQuoteResponse(quote);
  const decodedQuote=decodeCctpxSignedQuote(parsed.signedQuote);
- const allowed=request.speed==='FAST'?['FORWARD','PRE_FINALITY']:['FORWARD'];
+ const allowed=request.speed==='FAST'?['FORWARD','PRE_FINALITY','PROTOCOL']:['FORWARD','PROTOCOL'];
  if(decodedQuote.items.length!==allowed.length||allowed.some(type=>!decodedQuote.items.some(i=>i.quoteType===type))||decodedQuote.feeToken.toLowerCase()!==zeroAddress)throw Error('Unsupported CCTPx quote items or fee currency');
  const fee=BigInt(parsed.feeTotalAmount);
  if(maxProtocolFeeWei<0n||maxProtocolFeeWei>uintMax||fee>maxProtocolFeeWei||decodedQuote.items.reduce((sum,i)=>sum+i.amount,0n)!==fee)throw Error('EURC fee exceeds reviewed cap or quoted total differs');
