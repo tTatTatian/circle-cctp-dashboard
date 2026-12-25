@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {firstTwoIndependent,RpcPeerUnavailable,transportUnavailable} from '../src/protocol/conventionalRpc';
+import {firstTwoIndependent,RpcPeerUnavailable,transportUnavailable,ScannerRpcCooldown} from '../src/protocol/conventionalRpc';
 const sleep=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
 test('two complete independent reads bypass slow or unavailable third provider',async()=>{
  const rows=await firstTwoIndependent([
@@ -28,4 +28,32 @@ test('observed chain or contract mismatch fails closed rather than choosing anot
 });
 test('deadline terminates slow read without single RPC authorization',async()=>{
  await assert.rejects(firstTwoIndependent([{host:'one',read:async()=>1},{host:'stall',read:()=>new Promise<number>(()=>{})}],'Base',25),/not available within/);
+});
+
+test('scanner cooldown isolates a throttled host and escalates repeated rate limits',()=>{
+ const policy=new ScannerRpcCooldown();
+ policy.rateLimit('one',1000);
+ assert.equal(policy.available('one',4999),false);
+ assert.equal(policy.available('two',1000),true);
+ assert.equal(policy.available('one',5000),true);
+ policy.rateLimit('one',5000);
+ assert.equal(policy.available('one',12999),false);
+ assert.equal(policy.available('one',13000),true);
+ policy.success('one',13000);
+ policy.rateLimit('one',14000);
+ assert.equal(policy.available('one',18000),true);
+});
+test('late success cannot clear an active scanner cooldown',()=>{
+ const policy=new ScannerRpcCooldown();
+ policy.rateLimit('one',1000);
+ policy.success('one',2000);
+ assert.equal(policy.available('one',2000),false);
+});
+test('scanner cooldown expires after a bounded delay and resets after a quiet period',()=>{
+ const policy=new ScannerRpcCooldown();
+ for(let i=0;i<8;i++)policy.rateLimit('one',1000+i);
+ assert.equal(policy.available('one',61006),false);
+ assert.equal(policy.available('one',61007),true);
+ policy.rateLimit('one',130000);
+ assert.equal(policy.available('one',134000),true);
 });

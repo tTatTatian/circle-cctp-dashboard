@@ -50,23 +50,46 @@ export async function firstTwoIndependent<T>(tasks:readonly PeerTask<T>[],label:
   });
  });
 }
+// Scanner-only cooldown: a throttled host contributes no observation until
+// its cooldown expires. Critical transfer/recovery reads do not use this state.
+export class ScannerRpcCooldown{
+ private readonly state=new Map<string,{failures:number;until:number}>();
+ available(host:string,now=Date.now()){return (this.state.get(host)?.until??0)<=now;}
+ rateLimit(host:string,now=Date.now()){
+  const old=this.state.get(host);
+  const failures=Math.min((old&&now-old.until<60000?old.failures:0)+1,5);
+  const until=now+Math.min(60000,4000*2**(failures-1));
+  this.state.set(host,{failures,until:Math.max(old?.until??0,until)});
+ }
+ success(host:string,now=Date.now()){if(this.available(host,now))this.state.delete(host);}
+}
+const scannerCooldown=new ScannerRpcCooldown();
+function scannerRateLimited(e:unknown){return transportUnavailable(e)&&/\b429\b|rate.limit|too many requests/i.test(errorDetails(e));}
 function client(url:string,batch:boolean):PublicClient{
  return createPublicClient({transport:http(url,{batch:batch?{batchSize:8,wait:4}:false,timeout:8000,retryCount:0})});
 }
 const extras:Record<number,readonly string[]>={0:['https://eth-mainnet.g.alchemy.com/public'],6:['https://base-mainnet.g.alchemy.com/public'],1:['https://avalanche-c-chain-rpc.publicnode.com','https://avalanche.drpc.org'],2:['https://optimism-rpc.publicnode.com','https://optimism.drpc.org'],3:['https://arbitrum-one-rpc.publicnode.com','https://arbitrum.drpc.org'],7:['https://polygon-bor-rpc.publicnode.com']};
 export async function independentRead<T>(domain:number,purpose:string,read:(client:PublicClient)=>Promise<T>,deadlineMs=18000):Promise<[T,T]>{
  const n=documentedUsdcNetwork(domain);
+ const scanner=purpose==='discovery head'||purpose==='recent wallet burns';
  const urls=[...new Map([...n.urls,...(extras[domain]??[])].map(url=>[new URL(url).hostname,url])).values()];
- return firstTwoIndependent(urls.map(url=>({host:new URL(url).hostname,read:async()=>{
+ const eligible=scanner?urls.filter(url=>scannerCooldown.available(new URL(url).hostname)):urls;
+ if(eligible.length<2)throw Error(n.chain+' '+purpose+': independent RPC quorum unavailable (scanner providers rate limited). Retry after cooldown.');
+ return firstTwoIndependent(eligible.map(url=>({host:new URL(url).hostname,read:async()=>{
   async function attempt(batched:boolean){const c=client(url,batched);if(await c.getChainId()!==n.chainId)throw Error('Chain ID mismatch');return read(c);}
   // Batch transport is a network optimization, never a substitute for the
   // individual calls. If a provider rejects batching use its single-call mode
   // on the same host; that host still contributes at most one observation.
-  try{return await attempt(true);}
-  catch(e){if(!transportUnavailable(e))throw e;
-   const details=errorDetails(e);
-   if(/batch|invalid JSON|missing response|invalid request|invalid params|method not found|\b400\b|\b413\b/i.test(details))return attempt(false);
-   throw e;
+  const host=new URL(url).hostname;
+  async function readPeer(){
+   try{return await attempt(true);}
+   catch(e){if(!transportUnavailable(e)||(scanner&&scannerRateLimited(e)))throw e;
+    const details=errorDetails(e);
+    if(/batch|invalid JSON|missing response|invalid request|invalid params|method not found|\b400\b|\b413\b/i.test(details))return attempt(false);
+    throw e;
+   }
   }
+  try{const result=await readPeer();if(scanner)scannerCooldown.success(host);return result;}
+  catch(e){if(scanner&&scannerRateLimited(e))scannerCooldown.rateLimit(host);throw e;}
  }})),n.chain+' '+purpose,deadlineMs);
 }
