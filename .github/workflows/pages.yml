@@ -32,7 +32,7 @@ jobs:
       - name: Checkout tested Jojox preview snapshot
         uses: actions/checkout@v4
         with:
-          ref: '53791bcecae4b6b80c182daf285d37687491d145'
+          ref: '5a0fb860a3acad22e80c57cf878f5a8e99c747ee'
           path: .jojox-preview-source
           persist-credentials: false
       - name: Build isolated Jojox preview
