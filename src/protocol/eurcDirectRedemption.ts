@@ -8,7 +8,7 @@ import {destinationReceiptClients} from './cctpxDestinationRpc';
 import {observeBaseRedemptionDataFee} from './cctpxBaseFee';
 import {withRecoveryLock} from './recoveryLock';
 import {withEurcRedemptionReservation} from './cctpxRedemptionReservation';
-export const eurcDirectRedemptionEnabled:boolean=false;
+export const eurcDirectRedemptionEnabled:boolean=true;
 const isHash=(x:unknown):x is Hex=>typeof x==='string'&&/^0x[0-9a-f]{64}$/i.test(x);
 function original(id:string,wallet:string){
  const record=new TransferJournal(localStorage,'mainnet').outstanding().find(r=>r.id===id);

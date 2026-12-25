@@ -6,7 +6,7 @@ import {confirmEurcWalletRequest,assertEurcWalletContext,type EurcReview} from '
 import {archiveRejectedEurcSourceAction,getEurcSourceReservation,reserveEurcSourceAction,recordEurcSourceActionHash,verifyReservedEurcSourceAction,type EurcSourceAction} from './eurcSourceReservation';
 import {validateStablecoinAmount} from './bridgeKit';
 // Release remains separate from implementation. Enable only after review, CI and recovery gate.
-export const eurcSourceExecutionEnabled:boolean=false;
+export const eurcSourceExecutionEnabled:boolean=true;
 // Route-specific release evidence. Base→Ethereum historical proof: Actions 51795924646 attempt 2.
 export const eurcCanaryRoutes:readonly string[]=['6:0'];
 export function eurcSourceRouteEnabled(source:number,destination:number){return eurcSourceExecutionEnabled&&eurcCanaryRoutes.includes(source+':'+destination);}
