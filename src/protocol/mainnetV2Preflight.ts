@@ -31,7 +31,7 @@ export function mainnetDirectBurnPlan(source:number,destination:number,wallet:st
  const args=[amount,destination,word(account),src.token,word('0x0000000000000000000000000000000000000000'),maxFee,speed==='FAST'?1000:2000] as const;
  if(delivery!=='manual'&&delivery!=='forward')throw Error('Unsupported delivery');
  const data=delivery==='forward'?encodeFunctionData({abi:forwardBurnAbi,args:[...args,usdcForwardHook]}):encodeFunctionData({abi:directBurnAbi,args});
- const expected:DirectUsdcExpected={wallet:account,recipient:account,amount,sourceDomain:source,destinationDomain:destination,burnToken:src.token,sourceMessenger:src.tokenMessenger,destinationMessenger:dst.tokenMessenger,speed,delivery};
+ const expected:DirectUsdcExpected={wallet:account,recipient:account,amount,sourceDomain:source,destinationDomain:destination,burnToken:src.token,sourceMessenger:src.tokenMessenger,destinationMessenger:dst.tokenMessenger,speed,...(delivery==='forward'?{delivery}: {})};
  const tx={from:account,to:src.tokenMessenger,input:data,value:0n};
  bindDirectUsdcCalldata(tx,expected);
  return {tx,expected};
