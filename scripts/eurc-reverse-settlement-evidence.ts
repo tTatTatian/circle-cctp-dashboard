@@ -13,8 +13,8 @@ const sent=parseAbiItem('event MessageSent(bytes message)');
 const receiveAbi=parseAbi(['function receiveMessage(bytes message,bytes attestation) returns (bool)']);
 const report:unknown[]=[];
 const archive={ethereum:process.env.CHAINSTACK_ETHEREUM_RPC_URL,base:process.env.CHAINSTACK_BASE_RPC_URL};
-const dclient=createPublicClient({chain:base,transport:http('https://base.drpc.org',{timeout:20000,retryCount:0})});
-const sclient=createPublicClient({chain:mainnet,transport:http('https://eth.drpc.org',{timeout:20000,retryCount:0})});
+const dclient=createPublicClient({chain:base,transport:http(archive.base||'https://base.drpc.org',{timeout:20000,retryCount:1})});
+const sclient=createPublicClient({chain:mainnet,transport:http(archive.ethereum||'https://eth.drpc.org',{timeout:20000,retryCount:1})});
 async function findBlockBefore(client:PublicClient,timestamp:bigint){
  const latest=await client.getBlock({blockTag:'finalized'});
  let hi=latest.number,lo=hi>20000n?hi-20000n:0n;
@@ -26,6 +26,7 @@ async function main(){
  report.push({configuredPrivateEthereum:Boolean(archive.ethereum),configuredPrivateBase:Boolean(archive.base)});
  const destinationTransmitter=getAddress(documentedMainnetContracts(6).messageTransmitter);
  const sourceTransmitter=getAddress(documentedMainnetContracts(0).messageTransmitter);
+ report.push({status:'discover-destination'});
  const finalized=await dclient.getBlock({blockTag:'finalized'});
  const bottom=finalized.number>9999n?finalized.number-9999n:0n;
  let candidate:{destinationTx:Hex;message:Hex;body:ReturnType<typeof decodeCctpxMessageBody>;time:bigint}|undefined;
@@ -49,6 +50,7 @@ async function main(){
  }
  if(!candidate)throw Error('No eligible Ethereum-to-Base EURC destination receipt in 10,000 finalized blocks');
  report.push({status:'destination-candidate',hash:candidate.destinationTx});
+ report.push({status:'discover-source'});
  const upper=await findBlockBefore(sclient,candidate.time),floor=upper>1199n?upper-1199n:0n;
  const candidates:Hex[]=[];
  for(let hi=upper;hi>=floor;){
