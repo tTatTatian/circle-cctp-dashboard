@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {encodeFunctionData,type Hex} from 'viem';
-import {bindDirectUsdcIntent,directBurnAbi} from '../src/protocol/usdcV2Intent';
+import {bindDirectUsdcIntent,directBurnAbi,forwardBurnAbi,usdcForwardHook} from '../src/protocol/usdcV2Intent';
 const address=(x:string)=>('0x'+x.repeat(40)) as Hex;
 const word=(x:string)=>('0x'+x.padStart(64,'0')) as Hex;
 const expected={sourceDomain:6,destinationDomain:0,amount:1000n,wallet:address('1'),recipient:address('2'),burnToken:address('3'),sourceMessenger:address('4'),destinationMessenger:address('5'),speed:'FAST' as const};
@@ -14,4 +14,15 @@ test('reject mismatched wallet, target, speed, recipient, fee cap, sender, desti
  for(const changes of [{wallet:address('9')},{recipient:address('9')},{speed:'SLOW' as const},{destinationMessenger:address('9')},{amount:999n}])assert.throws(()=>bindDirectUsdcIntent(tx,message,{...expected,...changes}));
  for(const [start,end,value] of [[218,282,'1'],[498,562,'9'],[562,626,'15'],[626,690,'15'],[26,90,'0'],[290,298,'1']] as const)assert.throws(()=>bindDirectUsdcIntent(tx,('0x'+message.slice(2,start)+value.padStart(end-start,'0')+message.slice(end)) as Hex,expected));
  assert.throws(()=>bindDirectUsdcIntent({...tx,to:address('9')},message,expected));assert.throws(()=>bindDirectUsdcIntent({...tx,input:(tx.input+'00') as Hex},message,expected));assert.throws(()=>bindDirectUsdcIntent(tx,(message+'00') as Hex,expected));
+});
+
+test('automatic delivery binds only the exact Circle forwarding frame in calldata and attestation',()=>{
+ const forwarded={...expected,delivery:'forward' as const};
+ const call={...tx,input:encodeFunctionData({abi:forwardBurnAbi,args:[...args,usdcForwardHook]})};
+ const msg=(message+usdcForwardHook.slice(2)) as Hex;
+ assert.equal(bindDirectUsdcIntent(call,msg,forwarded).feeExecuted,10n);
+ assert.throws(()=>bindDirectUsdcIntent(call,msg,expected));
+ assert.throws(()=>bindDirectUsdcIntent(call,message,forwarded));
+ assert.throws(()=>bindDirectUsdcIntent({...call,input:encodeFunctionData({abi:forwardBurnAbi,args:[...args,'0x1234']})},msg,forwarded));
+ assert.throws(()=>bindDirectUsdcIntent(call,(msg.slice(0,-2)+'01') as Hex,forwarded));
 });

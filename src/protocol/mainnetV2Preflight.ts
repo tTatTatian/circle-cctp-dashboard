@@ -2,7 +2,7 @@ import {pacedFetch} from './cctpxDestinationRpc';
 import {serializeTransaction,createPublicClient,http,parseAbi,getAddress,pad,keccak256,encodeFunctionData,type Address,type Hex,type PublicClient} from 'viem';
 import {documentedUsdcNetwork} from './usdcEvmNetworks';
 import {selectRoute} from './routing';
-import {directBurnAbi,bindDirectUsdcCalldata,type DirectUsdcExpected} from './usdcV2Intent';
+import {directBurnAbi,forwardBurnAbi,usdcForwardHook,bindDirectUsdcCalldata,type DirectUsdcExpected,type UsdcDelivery} from './usdcV2Intent';
 import {discoverUsdcProtocolFees} from './usdcFeeDiscovery';
 type Network=ReturnType<typeof documentedUsdcNetwork>;
 const messengerAbi=parseAbi(['function localMessageTransmitter() view returns (address)','function localMinter() view returns (address)','function messageBodyVersion() view returns (uint32)','function remoteTokenMessengers(uint32) view returns (bytes32)','function getMinFeeAmount(uint256) view returns (uint256)','function minFee() view returns (uint256)']);
@@ -23,13 +23,15 @@ export function minimumFeeUnits(amount:bigint,bps:number){
  const scaled=BigInt(whole)*1000n+BigInt(fraction.padEnd(3,'0'));
  return (amount*scaled+9_999_999n)/10_000_000n;
 }
-export function mainnetDirectBurnPlan(source:number,destination:number,wallet:string,amount:bigint,speed:'FAST'|'SLOW',maxFee:bigint){
+export function mainnetDirectBurnPlan(source:number,destination:number,wallet:string,amount:bigint,speed:'FAST'|'SLOW',maxFee:bigint,delivery:UsdcDelivery='manual'){
  const route=selectRoute('USDC',source,destination),src=documentedUsdcNetwork(source),dst=documentedUsdcNetwork(destination);
  if(route.protocol!=='CCTP_V2'||!['FAST','SLOW'].includes(speed)||speed==='FAST'&&!route.fast||amount<=0n||maxFee<0n||maxFee>=amount)throw Error('Unsupported direct burn plan');
  const account=getAddress(wallet);
  if(BigInt(account)===0n)throw Error('Zero wallet');
- const data=encodeFunctionData({abi:directBurnAbi,args:[amount,destination,word(account),src.token,word('0x0000000000000000000000000000000000000000'),maxFee,speed==='FAST'?1000:2000]});
- const expected:DirectUsdcExpected={wallet:account,recipient:account,amount,sourceDomain:source,destinationDomain:destination,burnToken:src.token,sourceMessenger:src.tokenMessenger,destinationMessenger:dst.tokenMessenger,speed};
+ const args=[amount,destination,word(account),src.token,word('0x0000000000000000000000000000000000000000'),maxFee,speed==='FAST'?1000:2000] as const;
+ if(delivery!=='manual'&&delivery!=='forward')throw Error('Unsupported delivery');
+ const data=delivery==='forward'?encodeFunctionData({abi:forwardBurnAbi,args:[...args,usdcForwardHook]}):encodeFunctionData({abi:directBurnAbi,args});
+ const expected:DirectUsdcExpected={wallet:account,recipient:account,amount,sourceDomain:source,destinationDomain:destination,burnToken:src.token,sourceMessenger:src.tokenMessenger,destinationMessenger:dst.tokenMessenger,speed,delivery};
  const tx={from:account,to:src.tokenMessenger,input:data,value:0n};
  bindDirectUsdcCalldata(tx,expected);
  return {tx,expected};

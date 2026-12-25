@@ -1,0 +1,24 @@
+name: USDC forwarding evidence
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'scripts/usdc-forward-evidence.ts'
+      - '.github/workflows/usdc-forward-evidence.yml'
+      - 'src/protocol/usdcV2Intent.ts'
+      - 'src/protocol/usdcFeeDiscovery.ts'
+      - 'src/protocol/conventionalCctp.ts'
+permissions:
+  contents: read
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - run: npx tsx --test tests/usdcV2Intent.test.ts tests/usdcFeeDiscovery.test.ts tests/conventionalCctp.test.ts
+      - run: npx tsx scripts/usdc-forward-evidence.ts

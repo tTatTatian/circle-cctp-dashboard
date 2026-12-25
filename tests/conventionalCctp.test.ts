@@ -58,3 +58,12 @@ test('additional network history requires original burn hash and cannot resume s
  assert.equal(read(record).length,1);
  for(const invalid of [{...record,sourceHash:undefined},{...record,phase:'approval'},{...record,phase:'burn'},{...record,pending:'burn',pendingNonce:1},{...record,source:10}])assert.throws(()=>read(invalid));
 });
+
+test('automatic and manual USDC exact source calldata cannot be interchanged',()=>{
+ const forward={...review,delivery:'forward' as const};
+ const {tx}=mainnetDirectBurnPlan(6,0,wallet,units,'FAST',123456n,'forward');
+ assert.doesNotThrow(()=>validateConventionalCalldata(forward,'burn',6,src.tokenMessenger,tx.input));
+ assert.throws(()=>validateConventionalCalldata(review,'burn',6,src.tokenMessenger,tx.input));
+ const manual=mainnetDirectBurnPlan(6,0,wallet,units,'FAST',123456n);
+ assert.throws(()=>validateConventionalCalldata(forward,'burn',6,src.tokenMessenger,manual.tx.input));
+});

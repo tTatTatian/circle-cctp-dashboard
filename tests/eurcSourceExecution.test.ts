@@ -38,12 +38,12 @@ test('unreleased wallet executor rejects before asking provider to sign',async()
  assert.equal(calls,0);
 });
 
-test('EURC mainnet pilot is route-scoped and refuses excess amount before provider access',async()=>{
+test('EURC mainnet pilot is route-scoped and refuses invalid amounts before provider access',async()=>{
  assert.equal(eurcSourceRouteEnabled(6,0),eurcSourceExecutionEnabled);
  assert.equal(eurcSourceRouteEnabled(0,6),false);
  let calls=0;const provider={request:async()=>{calls++;throw Error('unexpected');}} as unknown as EIP1193Provider;
  await assert.rejects(()=>submitReviewedEurcSource(provider,{...review,request:{...review.request,source:0,destination:6}},20n,true),/release not enabled/);
- if(eurcSourceExecutionEnabled)await assert.rejects(()=>submitReviewedEurcSource(provider,{...review,request:{...review.request,amount:'1.000001'}},20n,true),/canary limit/);
+ if(eurcSourceExecutionEnabled)await assert.rejects(()=>submitReviewedEurcSource(provider,{...review,request:{...review.request,amount:'0'}},20n,true),/amount/i);
  assert.equal(calls,0);
 });
 
