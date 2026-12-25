@@ -53,3 +53,9 @@ test('manual quote cannot open a wallet before its mode release',async()=>{
  await assert.rejects(()=>submitReviewedEurcSource(provider,{...review,request:{...review.request,delivery:'manual'}},20n,true),/Manual EURC delivery/);
  assert.equal(calls,0);
 });
+
+test('manual and automatic modes cannot reuse the same unresolved approval journal',()=>{
+ const f=fixture();pending(f);reserveEurcSourceAction(f.storage,'id','approval',review.plan,1);
+ recordEurcSourceActionHash(f.storage,'id','approval',hash);
+ assert.throws(()=>requireEurcSourceSlot(f.storage,{...review,request:{...review.request,delivery:'manual'}}),/never repeat/);
+});

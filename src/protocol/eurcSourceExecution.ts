@@ -11,7 +11,8 @@ export const eurcSourceExecutionEnabled:boolean=true;
 export const eurcCanaryRoutes:readonly string[]=['6:0'];
 export function eurcSourceRouteEnabled(source:number,destination:number){return eurcSourceExecutionEnabled&&eurcCanaryRoutes.includes(source+':'+destination);}
 export const eurcSourceCanaryLimit=1000000n;
-export const eurcManualExecutionEnabled:boolean=false;
+// Signed manual quote and verified optional forwarding source: Actions 51800224590.
+export const eurcManualExecutionEnabled:boolean=true;
 const isHash=(x:unknown):x is Hex=>typeof x==='string'&&/^0x[0-9a-f]{64}$/i.test(x);
 const intentKey=(id:string)=>'circle-mainnet-intent:'+id;
 type Saved={adapter:'eurc-direct-v1';route:{asset:'EURC';protocol:'CCTPX';source:number;destination:number;speed:'FAST'|'SLOW';delivery?:'forward'|'manual'};review:{wallet:string;recipient:string;amount:string;source:number;destination:number};};

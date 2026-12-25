@@ -17,8 +17,8 @@ function original(id:string,wallet:string){
  if(!record||!isHash(record.sourceTx)||record.destinationTx||saved?.adapter!=='eurc-direct-v1'||getAddress(saved.review.wallet)!==getAddress(wallet)||getAddress(saved.review.recipient)!==getAddress(wallet)||!source?.finalizedBlockHash||source.hash!==record.sourceTx.toLowerCase()||![0,6].includes(saved.route.source)||saved.route.destination!==(saved.route.source===6?0:6))throw Error('Verify the original finalized EURC source before redemption');
  return {sourceTx:record.sourceTx.toLowerCase() as Hex,sourceBlock:source.finalizedBlockHash,intent:{wallet:getAddress(wallet),recipient:getAddress(wallet),amount:saved.review.amount,source:saved.route.source as number,destination:saved.route.destination as number}};
 }
-export async function reviewDirectEurcRedemption(id:string,wallet:string,maxFeeWei:bigint){
- if(maxFeeWei<=0n)throw Error('Enter an explicit positive destination network fee cap');
+export async function reviewDirectEurcRedemption(id:string,wallet:string,maxFeeWei?:bigint){
+ if(maxFeeWei!==undefined&&maxFeeWei<=0n)throw Error('Enter an explicit positive destination network fee cap');
  const o=original(id,wallet);
  const simulation=await simulateImportedEurcRedemption(o.intent,o.sourceTx);
  if(simulation.sourceBlock!==o.sourceBlock)throw Error('Original source block changed');
@@ -33,8 +33,9 @@ export async function reviewDirectEurcRedemption(id:string,wallet:string,maxFeeW
  const gas=cap(observations.map(x=>x.gas)),gasPrice=cap(observations.map(x=>x.price));
  const l1FeeWei=o.intent.destination===6?(await observeBaseRedemptionDataFee(peers,{to:simulation.transmitter,data:simulation.calldata,gas,gasPrice,nonce:walletNonce})).l1FeeEstimateWei:0n;
  const estimatedNetworkFeeWei=gas*gasPrice+l1FeeWei;
- if(estimatedNetworkFeeWei>maxFeeWei||observations.some(x=>x.balance<estimatedNetworkFeeWei))throw Error('Destination fee exceeds cap or available ETH balance');
- return {id,...o,simulation,walletNonce,gas,gasPrice,l1FeeWei,estimatedNetworkFeeWei,maxFeeWei,createdAt:Date.now(),executionAuthorized:false as const};
+ const reviewedCap=maxFeeWei??estimatedNetworkFeeWei;
+ if(estimatedNetworkFeeWei>reviewedCap||observations.some(x=>x.balance<estimatedNetworkFeeWei))throw Error('Destination fee exceeds cap or available ETH balance');
+ return {id,...o,simulation,walletNonce,gas,gasPrice,l1FeeWei,estimatedNetworkFeeWei,maxFeeWei:reviewedCap,createdAt:Date.now(),executionAuthorized:false as const};
 }
 export type EurcRedemptionReview=Awaited<ReturnType<typeof reviewDirectEurcRedemption>>;
 export function buildEurcRedemptionWalletRequest(review:EurcRedemptionReview,fresh:EurcRedemptionReview,baseFeeAck:boolean,now=Date.now()){
