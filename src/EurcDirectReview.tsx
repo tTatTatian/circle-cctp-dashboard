@@ -2,6 +2,8 @@ import {useEffect,useState} from 'react';
 import {formatEther,formatUnits,parseEther,type Address,type EIP1193Provider} from 'viem';
 import {currentWallet} from './protocol/conventionalCctp';
 import {inspectEurcDirectPreflight} from './protocol/eurcDirectPreflight';
+import {eurcSourceExecutionEnabled,eurcSourceCanaryLimit,directEurcPending,reconcileEurcSourceReservation,submitReviewedEurcSource} from './protocol/eurcSourceExecution';
+import {TransferJournal} from './protocol/journal';
 import {readUnifiedHistory} from './protocol/history';
 const name=(domain:number)=>domain===6?'Base':'Ethereum';
 function walletProvider(){const provider=(window as Window & {ethereum?:EIP1193Provider}).ethereum;if(!provider)throw Error('Open in your EVM wallet browser');return provider;}
@@ -9,6 +11,9 @@ export function EurcDirectReview({source,destination,amount}:{source:number;dest
  const [wallet,setWallet]=useState<Address>();
  const [speed,setSpeed]=useState<'SLOW'|'FAST'>('SLOW');
  const [cap,setCap]=useState('');
+ const [baseDataFeeAck,setBaseDataFeeAck]=useState(false);
+ const [recoveryHash,setRecoveryHash]=useState('');
+ const [destinationHash,setDestinationHash]=useState('');
  const [busy,setBusy]=useState(false);
  const [status,setStatus]=useState('');
  const [revision,setRevision]=useState(0);
@@ -21,6 +26,8 @@ export function EurcDirectReview({source,destination,amount}:{source:number;dest
  const supported=[0,6].includes(source)&&[0,6].includes(destination)&&source!==destination;
  const data=report?.data;
  const current=report&&data&&report.cap===cap&&data.request.source===source&&data.request.destination===destination&&data.request.amount===amount&&data.request.speed===speed&&data.request.wallet===wallet?data:undefined;
+ let pending:ReturnType<typeof directEurcPending>=[],pendingError='';
+ if(wallet)try{pending=directEurcPending(window.localStorage,wallet);}catch(e){pendingError=e instanceof Error?e.message:'EURC pending state unavailable';}
  const history=wallet?readUnifiedHistory(window.localStorage).records.filter(r=>r.asset==='EURC'&&r.wallet?.toLowerCase()===wallet.toLowerCase()):[];
  async function connect(){setBusy(true);try{setWallet(await currentWallet(walletProvider(),true));setStatus('Wallet connected');}catch(e){setStatus(e instanceof Error?e.message:'Wallet unavailable');}finally{setBusy(false);}}
  async function inspect(){
@@ -32,15 +39,43 @@ export function EurcDirectReview({source,destination,amount}:{source:number;dest
  if(await currentWallet(provider)!==wallet)throw Error('Wallet changed');
  const data=await inspectEurcDirectPreflight({source,destination,wallet,recipient:wallet,amount,speed},parseEther(cap));
  if(await currentWallet(provider)!==wallet)throw Error('Wallet changed');
- setReport({cap,data});setStatus('Read-only observations returned. EURC signing remains disabled.');
+ setReport({cap,data});setStatus(eurcSourceExecutionEnabled?'Review ready. Check the exact fee and action before opening your wallet.':'Read-only observations returned. EURC signing remains disabled.');
  }catch(e){setStatus(e instanceof Error?e.message.split('\n')[0]:'EURC preflight unavailable');}
  finally{setBusy(false);}
  }
+ async function switchSource(){
+ if(busy)return;setBusy(true);setReport(undefined);
+ try{await walletProvider().request({method:'wallet_switchEthereumChain',params:[{chainId:source===6?'0x2105':'0x1'}]});setStatus('Source network selected. Verify a fresh quote.');}
+ catch(e){setStatus(e instanceof Error?e.message:'Wallet network switch unavailable');}finally{setBusy(false);}
+ }
+ async function submit(){
+ if(!current||busy||!eurcSourceExecutionEnabled)return;
+ setBusy(true);setStatus('Rechecking the exact reviewed action and reserving it before requesting wallet confirmation…');
+ try{
+ const result=await submitReviewedEurcSource(walletProvider(),current,parseEther(cap),baseDataFeeAck);
+ setStatus((result.action==='approval'?'Approval submitted: ':'EURC source transfer submitted: ')+result.hash+' — await independent confirmation; never repeat an unresolved request.');
+ }catch(e){setStatus(e instanceof Error?e.message.split('\n')[0]:'Wallet outcome uncertain; inspect the original request.');}
+ finally{setReport(undefined);setRevision(v=>v+1);setBusy(false);}
+ }
+ async function reconcile(id:string,action:'approval'|'transfer',hash?:string){
+ if(busy)return;setBusy(true);setStatus('Verifying original wallet transaction on two independent RPCs…');
+ try{const result=await reconcileEurcSourceReservation(walletProvider(),id,action,hash??recoveryHash);setStatus(action==='approval'?'Exact approval finalized. Review the same EURC amount and route to transfer.':'Source transaction finalized. Await Circle forwarding and reconcile destination delivery.');setRecoveryHash('');}
+ catch(e){setStatus(e instanceof Error?e.message.split('\n')[0]:'Original transaction verification unavailable');}
+ finally{setRevision(v=>v+1);setReport(undefined);setBusy(false);}
+ }
+ async function settle(id:string){
+ if(busy)return;setBusy(true);setStatus('Authenticating original source, attestation and destination settlement…');
+ try{if(await currentWallet(walletProvider())!==wallet)throw Error('Wallet changed');
+ await new TransferJournal(window.localStorage,'mainnet').settleAuthenticatedEurc(id,destinationHash.trim()||undefined);
+ setStatus('EURC settlement independently authenticated and history updated.');setDestinationHash('');window.dispatchEvent(new Event('circle-history-refresh'));}
+ catch(e){setStatus(e instanceof Error?e.message.split('\n')[0]:'Settlement not yet authenticated. Preserve original hashes.');}
+ finally{setRevision(v=>v+1);setBusy(false);}
+ }
  if(!supported)return <p>Direct EURC review currently supports Base ↔ Ethereum only.</p>;
- return <section className="quote-card"><h3>EURC direct transfer review</h3><p>Circle Iris quote · No application markup or Superbridge routing fee. This review cannot sign or broadcast.</p><label>Transfer speed<select value={speed} disabled={busy} onChange={e=>setSpeed(e.target.value==='FAST'?'FAST':'SLOW')}><option value="SLOW">Standard</option><option value="FAST">Fast</option></select></label><button disabled={busy} onClick={()=>void connect()}>{wallet?'Wallet connected':'Connect wallet'}</button>{wallet&&<p style={{overflowWrap:'anywhere'}}>Sender and recipient: {wallet}</p>}
- <label>Maximum Circle protocol fee (ETH)<input value={cap} inputMode="decimal" placeholder="Enter fee limit" disabled={busy} onChange={e=>setCap(e.target.value)}/></label><button disabled={busy||!wallet||!cap} onClick={()=>void inspect()}>{busy?'Checking…':'Verify and review EURC transfer'}</button>
+ return <section className="quote-card"><h3>EURC direct transfer review</h3><p>Circle Iris quote · No application markup or Superbridge routing fee. {eurcSourceExecutionEnabled?'Mainnet pilot: separate approval and transfer confirmations in your wallet.':'Read-only until the source execution release gate passes.'}</p><label>Transfer speed<select value={speed} disabled={busy} onChange={e=>setSpeed(e.target.value==='FAST'?'FAST':'SLOW')}><option value="SLOW">Standard</option><option value="FAST">Fast</option></select></label><button disabled={busy} onClick={()=>void connect()}>{wallet?'Wallet connected':'Connect wallet'}</button>{wallet&&<><p style={{overflowWrap:'anywhere'}}>Sender and recipient: {wallet}</p>{eurcSourceExecutionEnabled&&<button disabled={busy} onClick={()=>void switchSource()}>Switch wallet to {name(source)}</button>}</>}
+ {eurcSourceExecutionEnabled&&<p>Initial mainnet pilot limit: {formatUnits(eurcSourceCanaryLimit,6)} EURC per transfer. Confirm only your own wallet transactions.</p>}<label>Maximum Circle protocol fee (ETH)<input value={cap} inputMode="decimal" placeholder="Enter fee limit" disabled={busy} onChange={e=>setCap(e.target.value)}/></label><button disabled={busy||!wallet||!cap} onClick={()=>void inspect()}>{busy?'Checking…':'Verify and review EURC transfer'}</button>
  {status&&<p role="status">{status}</p>}
- {current&&<div><h4>{current.request.amount} EURC · {name(source)} → {name(destination)} · {speed==='FAST'?'Fast':'Standard'}</h4><dl><dt>EURC balance</dt><dd>{formatUnits(current.wallet.balance,6)}</dd><dt>Circle native fee</dt><dd>{formatEther(current.plan.nativeFeeWei)} ETH</dd><dt>Fast capacity</dt><dd>{current.fastCapacity===null?'Not required':formatUnits(current.fastCapacity,6)+' EURC'}</dd><dt>Exact simulation</dt><dd>{current.action==='approval'?'Approval only — transfer needs a fresh simulation after approval':'Transfer call corroborated by independent RPCs'}</dd><dt>Estimated action gas incl. Base data fee</dt><dd>{formatEther(current.gas.estimatedTotalWei-current.gas.nativeFeeWei)} ETH</dd><dt>Combined transfer estimate</dt><dd>{current.fullTransferFeeEstimateAvailable?formatEther(current.gas.estimatedTotalWei)+' ETH':'Unavailable until exact token allowance is present'}</dd><dt>Source and destination identity</dt><dd>Corroborated</dd></dl>{!current.gas.strictFutureL1CeilingVerified&&<p>Base L1 data fee is an estimate, not a guaranteed future ceiling.</p>}<p>Quote signer, fee arguments and expiry independently corroborated. Execution and settlement release checks remain pending.</p></div>}
- {wallet&&<div key={revision}><h4>Connected wallet EURC history</h4>{history.length===0?<p>No saved EURC transfers in this browser.</p>:history.map(r=><article key={r.id}><p>{r.amount??''} EURC · {r.state==='settled'?'Completed':r.state}</p>{r.sourceTx&&<p style={{overflowWrap:'anywhere'}}>Source: {r.sourceTx}</p>}{r.destinationTx&&<p style={{overflowWrap:'anywhere'}}>Destination: {r.destinationTx}</p>}</article>)}<button onClick={()=>{setRevision(v=>v+1);document.getElementById('eurc-recovery')?.scrollIntoView({behavior:'smooth'});}}>Open EURC recovery</button></div>}
+ {current&&<div><h4>{current.request.amount} EURC · {name(source)} → {name(destination)} · {speed==='FAST'?'Fast':'Standard'}</h4><dl><dt>EURC balance</dt><dd>{formatUnits(current.wallet.balance,6)}</dd><dt>Circle native fee</dt><dd>{formatEther(current.plan.nativeFeeWei)} ETH</dd><dt>Fast capacity</dt><dd>{current.fastCapacity===null?'Not required':formatUnits(current.fastCapacity,6)+' EURC'}</dd><dt>Exact simulation</dt><dd>{current.action==='approval'?'Approval only — transfer needs a fresh simulation after approval':'Transfer call corroborated by independent RPCs'}</dd><dt>Estimated action gas incl. Base data fee</dt><dd>{formatEther(current.gas.estimatedTotalWei-current.gas.nativeFeeWei)} ETH</dd><dt>Combined transfer estimate</dt><dd>{current.fullTransferFeeEstimateAvailable?formatEther(current.gas.estimatedTotalWei)+' ETH':'Unavailable until exact token allowance is present'}</dd><dt>Source and destination identity</dt><dd>Corroborated</dd></dl>{!current.gas.strictFutureL1CeilingVerified&&<p>Base L1 data fee is an estimate, not a guaranteed future ceiling.</p>}<p>Quote signer, fee arguments and expiry independently corroborated.</p>{eurcSourceExecutionEnabled?<>{source===6&&<label><input type="checkbox" checked={baseDataFeeAck} onChange={e=>setBaseDataFeeAck(e.target.checked)} disabled={busy}/> I understand Base L1 data fee may change before inclusion; the Circle fee and L2 gas request remain capped.</label>}<button disabled={busy||current.plan.amount>eurcSourceCanaryLimit||source===6&&!baseDataFeeAck||Boolean(pendingError)} onClick={()=>void submit()}>{current.action==='approval'?'Confirm exact EURC approval in wallet':'Confirm EURC transfer in wallet'}</button></>:<p>Execution and settlement release checks remain pending.</p>}</div>}
+ {pendingError&&<p role="alert">{pendingError}</p>}{pending.map(p=><article key={p.record.id} className="quote-card"><h4>Unresolved EURC source request</h4><p>{p.intent.review.amount} EURC · {name(p.intent.route.source)} → {name(p.intent.route.destination)} · {p.intent.route.speed==='FAST'?'Fast':'Standard'}</p>{p.approval&&<p style={{overflowWrap:'anywhere'}}>Approval: {p.approval.hash??'Wallet hash not returned'} · {p.approval.finalizedBlockHash?'Finalized':'Verification pending'}</p>}{p.transfer&&<p style={{overflowWrap:'anywhere'}}>Transfer: {p.transfer.hash??'Wallet hash not returned'} · {p.transfer.finalizedBlockHash?'Finalized':'Verification pending'}</p>}{(p.approval&&!p.approval.finalizedBlockHash||p.transfer&&!p.transfer.finalizedBlockHash)&&<><label>Original wallet transaction hash (if missing)<input value={recoveryHash} onChange={e=>setRecoveryHash(e.target.value)} placeholder="0x…" disabled={busy}/></label>{p.approval&&!p.approval.finalizedBlockHash&&<button disabled={busy||!p.approval.hash&&!/^0x[0-9a-f]{64}$/i.test(recoveryHash.trim())} onClick={()=>void reconcile(p.record.id,'approval',p.approval?.hash)}>Verify original approval</button>}{p.transfer&&!p.transfer.finalizedBlockHash&&<button disabled={busy||!p.transfer.hash&&!/^0x[0-9a-f]{64}$/i.test(recoveryHash.trim())} onClick={()=>void reconcile(p.record.id,'transfer',p.transfer?.hash)}>Verify original source transfer</button>}</>}{p.record.sourceTx&&<><label>Circle destination transaction hash<input value={destinationHash} onChange={e=>setDestinationHash(e.target.value)} placeholder="0x…" disabled={busy}/></label><button disabled={busy||!p.record.destinationTx&&!/^0x[0-9a-f]{64}$/i.test(destinationHash.trim())} onClick={()=>void settle(p.record.id)}>Authenticate and reconcile destination</button></>}<p>Do not repeat an unresolved source action.</p></article>)}{wallet&&<div key={revision}><h4>Connected wallet EURC history</h4>{history.length===0?<p>No saved EURC transfers in this browser.</p>:history.map(r=><article key={r.id}><p>{r.amount??''} EURC · {r.state==='settled'?'Completed':r.state}</p>{r.sourceTx&&<p style={{overflowWrap:'anywhere'}}>Source: {r.sourceTx}</p>}{r.destinationTx&&<p style={{overflowWrap:'anywhere'}}>Destination: {r.destinationTx}</p>}</article>)}<button onClick={()=>{setRevision(v=>v+1);document.getElementById('eurc-recovery')?.scrollIntoView({behavior:'smooth'});}}>Open EURC recovery</button></div>}
  </section>;
 }

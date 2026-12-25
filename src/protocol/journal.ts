@@ -34,21 +34,22 @@ export class TransferJournal {
   const updated={...record,[side]:hash};this.storage.setItem(this.key,JSON.stringify(records.map(r=>r.id===id?updated:r)));return updated;
  }
  // Authenticated local reconciliation only. Never calls a wallet or broadcasts.
- async settleAuthenticatedEurc(id:string){
+ async settleAuthenticatedEurc(id:string,destinationCandidate?:string){
   if(this.key!=='circle-cctp-mainnet-journal-v1')throw new Error('Mainnet EURC journal required');
   const {withRecoveryLock}=await import('./recoveryLock');
   const {verifyAuthenticatedEurcSettlement}=await import('./cctpxAuthenticatedSettlement');
   return withRecoveryLock(async()=>{
    const records=this.list(),record=records.find(r=>r.id===id);
    if(!record)throw new Error('Unknown transfer');
+   if(destinationCandidate!==undefined&&(!evmHash(destinationCandidate)||record.destinationTx&&!sameHash(record.destinationTx,destinationCandidate)))throw Error('Invalid or conflicting destination candidate');
+   const candidate=destinationCandidate?{...record,destinationTx:destinationCandidate.toLowerCase()}:record;
    const intentKey='circle-mainnet-intent:'+id,rawIntent=this.storage.getItem(intentKey);
-   const sameHash=(a?:string,b?:string)=>Boolean(a&&b&&a.toLowerCase()===b.toLowerCase());
-   const conflict=(rows:TransferRecord[])=>rows.some(r=>r.id!==id&&(sameHash(r.sourceTx,record.sourceTx)||sameHash(r.destinationTx,record.destinationTx)));
+   const conflict=(rows:TransferRecord[])=>rows.some(r=>r.id!==id&&(sameHash(r.sourceTx,record.sourceTx)||sameHash(r.destinationTx,candidate.destinationTx)));
    if(conflict(records))throw new Error('Duplicate transfer transaction identity');
-   const proof=await verifyAuthenticatedEurcSettlement(record,rawIntent);
+   const proof=await verifyAuthenticatedEurcSettlement(candidate,rawIntent);
    const fresh=this.list(),current=fresh.find(r=>r.id===id);
    if(!current||JSON.stringify(current)!==JSON.stringify(record)||this.storage.getItem(intentKey)!==rawIntent||conflict(fresh))throw new Error('Journal or intent changed during verification');
-   const updated=transition(current,'settled');
+   const updated=transition({...current,destinationTx:candidate.destinationTx},'settled');
    this.storage.setItem('circle-mainnet-settlement-evidence:'+id,JSON.stringify({version:1,verifiedAt:Date.now(),proof}));
    this.storage.setItem(this.key,JSON.stringify(fresh.map(r=>r.id===id?updated:r)));
    return {record:updated,proof};
