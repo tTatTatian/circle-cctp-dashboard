@@ -30,6 +30,14 @@ export function parseEurcFastCapacity(payload:unknown){
  // when the API supplied more than six decimal places; strings floor exactly.
  return typeof raw==='number'&&fraction.length>6&&units>0n?units-1n:units;
 }
+// EIP-7702 delegated EOAs can originate ordinary direct transactions; other
+// deployed contract accounts cannot use this exact nonce/calldata executor.
+export function classifyEurcWalletCode(code:string|undefined){
+ const normalized=(code??'0x').toLowerCase();
+ if(normalized==='0x')return {kind:'EOA' as const,code:normalized};
+ if(/^0xef0100[0-9a-f]{40}$/.test(normalized)&&normalized.slice(8)!=='0'.repeat(40))return {kind:'EIP-7702' as const,code:normalized};
+ throw Error('This is a contract wallet, not an EOA or EIP-7702 delegated EOA. Direct EURC requires ordinary wallet transactions; smart-account batches are not supported.');
+}
 export async function liveEurcFastCapacity(amount:bigint){
  const response=await fetch('https://iris-api.circle.com/v2/cctpx/allowances',{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)});
  if(!response.ok)throw Error('Circle EURC fast allowance unavailable ('+response.status+')');
@@ -70,9 +78,9 @@ async function observeWallet(request:EurcDirectRequest,token:string,manager:stri
    c.getBlock({blockNumber:anchor}),c.readContract({address:getAddress(token),abi:tokenAbi,functionName:'balanceOf',args:[wallet],blockNumber:anchor}),
    c.readContract({address:getAddress(token),abi:tokenAbi,functionName:'allowance',args:[wallet,getAddress(manager)],blockNumber:anchor}),c.getBalance({address:wallet,blockNumber:anchor}),c.getBytecode({address:wallet,blockNumber:anchor})
   ]);
-  if(code&&code!=='0x')throw Error('Direct EURC execution requires an EOA wallet');
+  const account=classifyEurcWalletCode(code);
   if(!block.hash||(await c.getBlock({blockNumber:anchor})).hash!==block.hash)throw Error('Wallet balance observation changed');
-  return {anchor,blockHash:block.hash,balance,allowance,nativeBalance};
+  return {anchor,blockHash:block.hash,balance,allowance,nativeBalance,account};
  }));
 }
 async function estimateAction(domain:number,call:EurcPlannedCall,approval:boolean){
@@ -97,6 +105,14 @@ async function estimateAction(domain:number,call:EurcPlannedCall,approval:boolea
   fees=combineEurcGasFees({...common,l1Fee:observations.map(x=>x.fee)});
  }
  return {...fees,nonce:snapshots[0].pending,simulationCorroborated:true as const};
+}
+// Fee discovery is read-only and does not grant execution permission.
+export async function inspectEurcProtocolFee(request:EurcDirectRequest){
+ const result=await quoteEurcDirect(request);
+ const signature=await verifyEurcQuoteSignature(request.source,result.quote.signedQuote);
+ const expiry=await verifyEurcQuoteDeadline(request.source,result.plan.quoteExpiryRaw);
+ if(!signature.quoteSignatureVerified||!expiry.expiryVerified||Date.now()-result.quote.requestedAt>120000)throw Error('Circle fee quote expired or could not be verified; calculate again');
+ return {...result,signature,expiry};
 }
 export async function inspectEurcDirectPreflight(request:EurcDirectRequest,maxProtocolFeeWei:bigint,reviewedQuote?:EurcBoundQuote){
  const snapshot={...request};

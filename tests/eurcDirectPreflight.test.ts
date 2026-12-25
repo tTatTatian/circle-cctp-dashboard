@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {parseEurcFastCapacity,combineEurcGasFees} from '../src/protocol/eurcDirectPreflight';
+import {parseEurcFastCapacity,combineEurcGasFees,classifyEurcWalletCode} from '../src/protocol/eurcDirectPreflight';
 import {mainnetEurcTokenId} from '../src/protocol/cctpxRegistry';
 const capacity=(allowance:unknown)=>({allowances:[{tokenId:mainnetEurcTokenId,allowance}]});
 test('fast allowance is interpreted in EURC units, including six-decimal fractions',()=>{
@@ -21,4 +21,11 @@ test('missing independent gas or Base data fee observations fail closed',()=>{
  for(const bad of [{gas:[10n]},{gasPrice:[0n,3n]},{l1Fee:[0n,9n]},{nativeFeeWei:-1n}]){
   assert.throws(()=>combineEurcGasFees({nativeFeeWei:100n,gas:[10n,11n],gasPrice:[2n,3n],l1Fee:[8n,9n],source:6,...bad}));
  }
+});
+
+test('only empty or exact EIP-7702 account code can originate direct EURC requests',()=>{
+ const delegate='12'.repeat(20);
+ assert.deepEqual(classifyEurcWalletCode(undefined),{kind:'EOA',code:'0x'});
+ assert.deepEqual(classifyEurcWalletCode('0xef0100'+delegate),{kind:'EIP-7702',code:'0xef0100'+delegate});
+ for(const code of ['0x60016000','0xef0101'+delegate,'0xef0100'+delegate+'00','0xef0100','0xef0100'+'00'.repeat(20)])assert.throws(()=>classifyEurcWalletCode(code),/contract wallet/);
 });

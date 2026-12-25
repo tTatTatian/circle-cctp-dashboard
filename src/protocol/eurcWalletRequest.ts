@@ -17,6 +17,7 @@ export function buildReviewedEurcWalletRequest(review:EurcReview,fresh:EurcRevie
  if(!Number.isSafeInteger(fresh.gas.nonce)||fresh.gas.nonce<0||fresh.gas.nonce!==review.gas.nonce||fresh.gas.gasLimit<=0n||fresh.gas.gasPriceLimit<=0n||fresh.gas.gasLimit>review.gas.gasLimit||fresh.gas.gasPriceLimit>review.gas.gasPriceLimit||fresh.gas.l1EstimateWei>review.gas.l1EstimateWei||fresh.gas.estimatedTotalWei>review.gas.estimatedTotalWei)throw Error('Nonce or network fees changed above reviewed estimate; review again');
  const call=fresh.plan[fresh.action];
  assertExactEurcPlannedCall(review.plan[review.action],call);
+ if(!review.wallet.account||!fresh.wallet.account||review.wallet.account.kind!==fresh.wallet.account.kind||review.wallet.account.code!==fresh.wallet.account.code)throw Error('Wallet account type or delegation changed; review again');
  if(fresh.wallet.balance<fresh.plan.amount||fresh.wallet.nativeBalance<review.gas.estimatedTotalWei+(fresh.action==='approval'?fresh.plan.nativeFeeWei:0n)||(fresh.action==='transfer'?fresh.wallet.allowance!==fresh.plan.amount:fresh.wallet.allowance!==0n))throw Error('Wallet balance or exact allowance changed; review again');
  return {from:call.from,to:call.to,data:call.data,value:toHex(call.value),chainId:toHex(call.chainId),nonce:toHex(fresh.gas.nonce),gas:toHex(review.gas.gasLimit),gasPrice:toHex(review.gas.gasPriceLimit)};
 }

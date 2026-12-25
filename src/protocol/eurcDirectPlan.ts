@@ -67,7 +67,7 @@ export function buildEurcSourcePlan(request:EurcDirectRequest,registry:Registry,
  // Fee quote bytes are bound to this plan. Signature, expiry flags, onchain manager and gas still need verification.
  return {approval,transfer,amount,manager,nativeFeeWei:fee,nativePreFinalityFeeWei:feePolicy.nativePreFinalityFee,quoteExpiryRaw:decodedQuote.expiry,quoteHash:keccak256(parsed.signedQuote),quoteSignatureVerified:false as const,forwardArgsVerified:true as const,executionAuthorized:false as const};
 }
-export async function quoteEurcDirect(request:EurcDirectRequest,maxProtocolFeeWei:bigint){
+export async function quoteEurcDirect(request:EurcDirectRequest,maxProtocolFeeWei?:bigint){
  const snapshot={...request};
  const {url,body}=directEurcQuoteRequest(snapshot);
  const registry=await fetchMainnetEurcRegistry(snapshot.source,snapshot.destination);
@@ -76,7 +76,7 @@ export async function quoteEurcDirect(request:EurcDirectRequest,maxProtocolFeeWe
  const response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)});
  if(!response.ok)throw Error('Circle EURC direct quote unavailable ('+response.status+')');
  const quote:EurcBoundQuote={request:snapshot,requestedAt,...parseQuoteResponse(await response.json())};
- return {quote,plan:buildEurcSourcePlan(snapshot,registry,quote,maxProtocolFeeWei)};
+ return {quote,plan:buildEurcSourcePlan(snapshot,registry,quote,maxProtocolFeeWei??BigInt(quote.feeTotalAmount))};
 }
 export function assertExactEurcPlannedCall(expected:EurcPlannedCall,actual:EurcPlannedCall){
  if(actual.chainId!==expected.chainId||getAddress(actual.from)!==expected.from||getAddress(actual.to)!==expected.to||actual.data.toLowerCase()!==expected.data.toLowerCase()||actual.value!==expected.value)throw Error('EURC wallet call differs from reviewed plan');
