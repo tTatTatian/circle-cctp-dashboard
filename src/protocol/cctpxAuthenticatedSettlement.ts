@@ -1,6 +1,6 @@
 import {getAddress,keccak256,type Hex,type PublicClient} from 'viem';
 import {inspectCctpxSourceForReconciliation,requireMatchingSource,requireTokenMovement} from './cctpxVerifiedSource';
-import {destinationReceiptClients} from './cctpxDestinationRpc';
+import {settlementReceiptClients,safeArchiveError,type EurcArchiveSession} from './cctpxDestinationRpc';
 import {inspectDestinationMessage} from './cctpxDestinationMessage';
 import {inspectHistoricalAttestation} from './cctpxHistoricalAttestation';
 import {inspectEurcDestination} from './cctpxDestinationEvidence';
@@ -26,13 +26,14 @@ export function validateEurcSettlementRecord(record:TransferRecord,rawIntent:str
 }
 // No wallet provider or signing path. Public RPCs are a trust assumption; a
 // missing trace, unavailable endpoint, incompatible contract or fee blocks settlement.
-export async function verifyAuthenticatedEurcSettlement(record:TransferRecord,rawIntent:string|null){
+export async function verifyAuthenticatedEurcSettlement(record:TransferRecord,rawIntent:string|null,archive?:EurcArchiveSession){
+ try{
  const {intent}=validateEurcSettlementRecord(record,rawIntent);
- return inspectEurcSettlementWithPeers(record,rawIntent,destinationReceiptClients(intent.source),destinationReceiptClients(intent.destination));
+ return await inspectEurcSettlementWithPeers(record,rawIntent,settlementReceiptClients(intent.source,archive),settlementReceiptClients(intent.destination,archive));
+ }catch(error){throw safeArchiveError(error,archive);}
 }
 type Peers={chainId:number;clients:readonly PublicClient[]};
-// Internal evidence routine. The journal always calls the fixed release RPC entry above.
-// Alternate operator peers are for isolated historical diagnostics only; never mutate browser storage.
+// Internal evidence routine. The journal calls the constrained configured RPC entry above. Alternate operator peers are for isolated historical diagnostics only; never mutate browser storage.
 export async function inspectEurcSettlementWithPeers(record:TransferRecord,rawIntent:string|null,source:Peers,destination:Peers){
  const {intent,speed,sourceTx,destinationTx}=validateEurcSettlementRecord(record,rawIntent);
  if(source.chainId!==(intent.source===6?8453:1)||destination.chainId!==(intent.destination===6?8453:1)||source.clients.length!==2||destination.clients.length!==2||new Set(source.clients).size!==2||new Set(destination.clients).size!==2)throw Error('Two distinct configured peers required on both chains');
