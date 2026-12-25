@@ -37,6 +37,8 @@ try{
  const manual=page.getByRole('radio',{name:/Manual Lower upfront fee/}).first();
  await manual.check();assert.equal(await manual.isChecked(),true);
  await page.locator('.execution-panel .transfer-options summary').click();
+ assert.equal(await page.getByText('Recover missing USDC transfer',{exact:true}).count(),0);
+ assert.equal(await page.getByRole('link',{name:'Recover missing EURC transfer'}).isVisible(),true);
  await page.getByRole('button',{name:'Switch to light theme'}).click();
  assert.equal(await page.locator('.app-shell').getAttribute('data-theme'),'light');
  await page.evaluate(()=>scrollTo(0,0));
