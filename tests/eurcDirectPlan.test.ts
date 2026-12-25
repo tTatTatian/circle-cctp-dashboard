@@ -72,3 +72,18 @@ test('manual quote omits forwarding, remains explicitly bound to requested deliv
  assert.throws(()=>buildEurcSourcePlan(request,registry,q,133n,now),/intent mismatch/);
  assert.throws(()=>buildEurcSourcePlan(r,registry,{...quote(),request:r},133n,now),/Unsupported/);
 });
+
+ test('both EURC directions and speeds bind automatic/manual fee items and exact source chain',()=>{
+ for(const [source,destination] of [[6,0],[0,6]])for(const speed of ['SLOW','FAST'] as const)for(const delivery of ['forward','manual'] as const){
+ const r={...request,source,destination,speed,delivery};
+ const items=[...(delivery==='forward'?[forwardFor(r)]:[]),...(speed==='FAST'?[pre(r)]:[]),protocol];
+ const q={...quote(r,items),request:r};
+ const cap=items.reduce((sum,item)=>sum+item.amount,0n);
+ const plan=buildEurcSourcePlan(r,registry,q,cap,now);
+ assert.equal(plan.transfer.chainId,source===0?1:8453);
+ assert.equal(plan.transfer.value,cap);
+ assert.equal(plan.feeItems.some(item=>item.quoteType==='FORWARD'),delivery==='forward');
+ assert.equal(plan.feeItems.some(item=>item.quoteType==='PRE_FINALITY'),speed==='FAST');
+ assert.equal(plan.executionAuthorized,false);
+ }
+ });

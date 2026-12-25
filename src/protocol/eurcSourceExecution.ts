@@ -7,8 +7,11 @@ import {archiveRejectedEurcSourceAction,getEurcSourceReservation,reserveEurcSour
 import {validateStablecoinAmount} from './bridgeKit';
 // Release remains separate from implementation. Enable only after review, CI and recovery gate.
 export const eurcSourceExecutionEnabled:boolean=true;
-// Route-specific release evidence. Base→Ethereum historical proof: Actions 51795924646 attempt 2.
-export const eurcCanaryRoutes:readonly string[]=['6:0'];
+// Route-specific release evidence. Base→Ethereum: Actions 51795924646 attempt 2.
+// Ethereum→Base: Actions 51829153068, two independent peers on both chains,
+// finalized exact direct source and destination token movement, historical attestation,
+// and signed Standard/Fast automatic/manual quotes. This is not a new wallet transfer.
+export const eurcCanaryRoutes:readonly string[]=['6:0','0:6'];
 export function eurcSourceRouteEnabled(source:number,destination:number){return eurcSourceExecutionEnabled&&eurcCanaryRoutes.includes(source+':'+destination);}
 // Signed manual quote and verified optional forwarding source: Actions 51800224590.
 export const eurcManualExecutionEnabled:boolean=true;
